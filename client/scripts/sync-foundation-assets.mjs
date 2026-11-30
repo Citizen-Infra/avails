@@ -4,6 +4,12 @@ const foundation=new URL('./',import.meta.resolve('@citizen-infra/design-system/
 await mkdir(new URL('public/licenses/',root),{recursive:true});
 await copyFile(new URL('LICENSE',foundation),new URL('public/licenses/cibc-design-system-MIT.txt',root));
 await copyFile(new URL('fonts/OFL-Public-Sans.txt',foundation),new URL('public/licenses/OFL-Public-Sans.txt',root));
+// The server-rendered sign-in pages (MCP consent and handle) load Public Sans
+// from a stable path: the hashed build assets can't be referenced from HTML
+// that the server itself renders. Copied from the same pinned package as the
+// build's fonts, so the notice gate above covers the same source file.
+await mkdir(new URL('public/fonts/',root),{recursive:true});
+await copyFile(new URL('fonts/public-sans-latin-normal.woff2',foundation),new URL('public/fonts/public-sans-latin-normal.woff2',root));
 // Reuse Logo.jsx's existing sixteen-cell geometry, not a new mark. Standalone
 // SVG cannot inherit page variables, so resolve its two roles from the pin.
 const css=await readFile(new URL('tokens.css',foundation),'utf8');
