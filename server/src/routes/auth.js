@@ -6,7 +6,7 @@ import { createSession, deleteSession, getSession, sessions } from '../lib/sessi
 import { registerStore, markDirty } from '../lib/persistence.js';
 import { redirectMcpClient } from '../lib/mcpCallbackRedirect.js';
 import { callLoginState, callLoginReturn } from '../lib/callLoginReturn.js';
-import { tryMcpCallback } from '../mcp/oauth.js';
+import { beginMcpCallback, mcpFlowCookieMatches, sendMcpErrorPage, tryMcpCallback, FLOW_COOKIE } from '../mcp/oauth.js';
 
 const router = Router();
 
@@ -156,6 +156,33 @@ router.get('/login', async (req, res, next) => {
 router.get('/callback', async (req, res, next) => {
   try {
     const params = new URLSearchParams(req.url.split('?')[1] || '');
+
+    // An MCP flow is detected by its state BEFORE any ATProto code is exchanged
+    // or any web session is created: a failed MCP browser check must never
+    // fall through to web sign-in, set a web cookie or leave a new web session
+    // behind. The whole MCP flow is bound to the browser that opened the
+    // consent page, so the Bluesky callback must present that browser's flow
+    // cookie.
+    const callbackState = params.get('state');
+    const mcpPending = beginMcpCallback(callbackState);
+    if (mcpPending) {
+      if (mcpPending.expired) {
+        console.warn('MCP callback refused: sign-in window expired');
+        return sendMcpErrorPage(res);
+      }
+      if (!mcpFlowCookieMatches(req.cookies?.[FLOW_COOKIE], mcpPending)) {
+        console.warn('MCP callback refused: not the browser that started this sign-in');
+        return sendMcpErrorPage(res);
+      }
+      const client = await getClient();
+      const result = await client.callback(params);
+      const did = result.session.did || result.session.sub;
+      const handle = await resolveHandle(did);
+      const redirectUrl = await tryMcpCallback(callbackState, did, handle);
+      if (!redirectUrl) return sendMcpErrorPage(res);
+      return redirectMcpClient(res, redirectUrl);
+    }
+
     const client = await getClient();
 
     const result = await client.callback(params);
@@ -164,29 +191,9 @@ router.get('/callback', async (req, res, next) => {
     // The DID might be on .sub or .did depending on SDK version
     const did = session.did || session.sub;
 
-    // Resolve the handle from the DID via PLC directory
-    let handle = did;
-    try {
-      const plcRes = await fetch(`https://plc.directory/${encodeURIComponent(did)}`);
-      if (plcRes.ok) {
-        const plcDoc = await plcRes.json();
-        const aka = plcDoc.alsoKnownAs?.find(a => a.startsWith('at://'));
-        if (aka) handle = aka.replace('at://', '');
-      }
-    } catch {
-      // Handle resolution failed — fall back to DID
-    }
+    const handle = await resolveHandle(did);
 
     const sessionId = createSession(session, did, handle);
-
-    // Check if this callback is from an MCP OAuth flow
-    const callbackState = params.get('state');
-    const resultState = result.state;
-    const mcpRedirect = (await tryMcpCallback(resultState, session, did, handle))
-      || (await tryMcpCallback(callbackState, session, did, handle));
-    if (mcpRedirect) {
-      return redirectMcpClient(res, mcpRedirect);
-    }
 
     const isProduction = process.env.NODE_ENV === 'production';
     res.cookie('avails_session', sessionId, {
@@ -199,11 +206,26 @@ router.get('/callback', async (req, res, next) => {
     const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
     // Application state is returned by the verified OAuth callback. Only this
     // fixed route/UUID shape is allowed; never accept an arbitrary redirect URL.
-    res.redirect(clientUrl.replace(/\/$/, '') + callLoginReturn(resultState));
+    res.redirect(clientUrl.replace(/\/$/, '') + callLoginReturn(result.state));
   } catch (err) {
     next(err);
   }
 });
+
+// Resolve the handle for a DID via the PLC directory, falling back to the DID.
+async function resolveHandle(did) {
+  try {
+    const plcRes = await fetch(`https://plc.directory/${encodeURIComponent(did)}`);
+    if (plcRes.ok) {
+      const plcDoc = await plcRes.json();
+      const aka = plcDoc.alsoKnownAs?.find(a => a.startsWith('at://'));
+      if (aka) return aka.replace('at://', '');
+    }
+  } catch {
+    // Handle resolution failed — fall back to DID
+  }
+  return did;
+}
 
 // GET /api/auth/session
 router.get('/session', (req, res) => {

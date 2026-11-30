@@ -19,6 +19,7 @@ import { backfillCommunityFeedPublished } from './lib/pollIndex.js';
 import { cleanupExpiredSessions, sessions } from './lib/sessionStore.js';
 import { spaFallback } from './middleware/spaFallback.js';
 import mcpOauthRoutes from './mcp/oauth.js';
+import { migrateLegacyMcpLinks } from './mcp/migration.js';
 import { handleMcp, handleMcpDelete, handleMcpGet } from './mcp/handler.js';
 import { pollOgHandler } from './lib/og.js';
 import { secretMatches, bearerFrom } from './lib/bearerAuth.js';
@@ -212,6 +213,10 @@ process.on('unhandledRejection', (err) => {
 
 async function start() {
   await startPersistence();
+  // One-time, persisted-marker migration: pre-fix MCP links and refresh
+  // verifiers are not trusted, so those connections sign in again. Local only;
+  // never restores OAuth sessions at startup (see CLAUDE.md).
+  await migrateLegacyMcpLinks();
   // One-time grandfather of open polls into the community feed (#5 sub-project F),
   // after the index is restored and before serving. Idempotent across restarts.
   const grandfathered = backfillCommunityFeedPublished();

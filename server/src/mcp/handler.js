@@ -17,7 +17,7 @@ function getJwtSecret() {
  * Extract MCP auth context from Bearer JWT token.
  * Returns null if no auth or invalid.
  */
-async function extractAuthContext(req) {
+export async function extractAuthContext(req) {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) return null;
 
@@ -59,6 +59,13 @@ async function extractAuthContext(req) {
         `MCP auth: client ${clientId} is bound to ${mcpClient.did === null ? 'no DID' : mcpClient.did}` +
         `, token claims ${claims.sub} — DID binding lost or mismatched`
       );
+      return null;
+    }
+    // Access tokens issued before the client's current link are void: a token
+    // from before the link fix stays invalid even after the same account
+    // reconnects through the same client.
+    if (mcpClient.boundAtSec && claims.iat < mcpClient.boundAtSec) {
+      console.warn(`MCP auth: token for ${clientId} predates the current account link`);
       return null;
     }
 

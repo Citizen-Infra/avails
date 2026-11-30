@@ -4,23 +4,48 @@ import { registerStore, markDirty } from '../lib/persistence.js';
 export const mcpClients = new Map();
 registerStore('mcp-clients', mcpClients);
 
+const MAX_REDIRECT_URIS = 5;
+const MAX_REDIRECT_URI_LENGTH = 2000;
+const MAX_CLIENT_NAME_LENGTH = 100;
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost']);
+
+// A safe redirect address: https, http on a loopback host, or a private-use
+// scheme with a dot in it (RFC 8252, e.g. com.example.app:). Never javascript:,
+// data: or file:, never a fragment, never embedded credentials. This is
+// checked at registration and again on every authorize request, so a client
+// registered before the check existed cannot use an unsafe address either.
+export function validRedirectUri(value) {
+  if (typeof value !== 'string' || value.length > MAX_REDIRECT_URI_LENGTH) return false;
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  if (url.hash || url.username || url.password) return false;
+  if (url.protocol === 'https:') return true;
+  if (url.protocol === 'http:') return LOOPBACK_HOSTS.has(url.hostname);
+  return /^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+:$/.test(url.protocol);
+}
+
 /**
  * Register a new MCP client (RFC 7591 Dynamic Client Registration)
  * @param {Object} registration - Registration body
- * @param {string[]} registration.redirect_uris - Redirect URIs
- * @param {string} registration.client_name - Human-readable client name
- * @param {string[]} [registration.grant_types] - Grant types
- * @param {string[]} [registration.response_types] - Response types
- * @param {string} [registration.token_endpoint_auth_method] - Auth method
- * @param {string} [registration.application_type] - Application type
+ * @param {string[]} registration.redirect_uris - Redirect URIs (validated shape)
+ * @param {string} registration.client_name - Human-readable client name (app-supplied, capped)
  * @returns {{ client_id: string, redirect_uris: string[], client_name: string, grant_types: string[], response_types: string[], token_endpoint_auth_method: string }}
+ * @throws {Error} If the redirect URIs are not safe addresses
  */
 export function registerClient(registration) {
+  const redirect_uris = registration.redirect_uris;
+  if (!Array.isArray(redirect_uris) || redirect_uris.length === 0
+    || redirect_uris.length > MAX_REDIRECT_URIS || !redirect_uris.every(validRedirectUri)) {
+    throw new Error('redirect_uris must be 1 to 5 safe addresses (https, loopback http, or a private-use scheme)');
+  }
   const client_id = crypto.randomUUID();
+  const client_name = typeof registration.client_name === 'string'
+    ? registration.client_name.slice(0, MAX_CLIENT_NAME_LENGTH)
+    : 'Unknown Client';
   const client = {
     client_id,
-    redirect_uris: registration.redirect_uris,
-    client_name: registration.client_name,
+    redirect_uris,
+    client_name,
     grant_types: registration.grant_types || ['authorization_code'],
     response_types: registration.response_types || ['code'],
     token_endpoint_auth_method: registration.token_endpoint_auth_method || 'none',
@@ -40,19 +65,4 @@ export function registerClient(registration) {
  */
 export function getClient(clientId) {
   return mcpClients.get(clientId) || null;
-}
-
-/**
- * Bind a DID to a client after OAuth completes
- * @param {string} clientId - UUID of the registered client
- * @param {string} did - DID to bind
- * @throws {Error} If client not found
- */
-export function bindClientDid(clientId, did) {
-  const client = mcpClients.get(clientId);
-  if (!client) {
-    throw new Error(`Client not found: ${clientId}`);
-  }
-  client.did = did;
-  markDirty('mcp-clients');
 }
