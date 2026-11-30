@@ -230,7 +230,7 @@ Twelve tools:
 
 Standard OAuth 2.0 discovery (RFC 9728 + 8414) with PKCE S256 — Claude Code handles auth automatically. Granular ATProto scopes: `repo:chat.avails.scheduling.poll`, `repo:chat.avails.scheduling.response`, and `repo:chat.avails.scheduling.availability`.
 
-MCP OAuth flow piggybacks on the web UI's ATProto OAuth — `/api/auth/callback` detects MCP flows via `tryMcpCallback()` (exported from `mcp/oauth.js`) and redirects to the MCP client instead of the homepage.
+MCP OAuth flow piggybacks on the web UI's ATProto OAuth — `/api/auth/callback` detects MCP flows via `beginMcpCallback()`, then `tryMcpCallback()` (both exported from `mcp/oauth.js`) issues the code and the route redirects to the MCP client instead of the homepage. **The `state` in the callback URL is not ours:** the ATProto SDK generates it and stores the state we passed as `appState` under it. Detection must use that `appState`, and MCP ones start with `mcp:` so an expired flow never becomes a web sign-in. Test this route with the real SDK (`test/mcp-callback-route.test.js`); a mocked client that echoes our state back hides the difference.
 
 The client-metadata route is versioned — `repo:chat.avails.scheduling.availability` bumped it from `/api/auth/client-metadata-v3.json` to `-v4.json` — because ATProto caches OAuth grants per `client_id` and never re-prompts an existing user for an upgraded scope set (#49); rotating the URL is the only way to force fresh consent for added access. Removing the OpenMeet scope in #186 kept v4 because new requests can safely ask for less access without re-consent or an identity rotation.
 

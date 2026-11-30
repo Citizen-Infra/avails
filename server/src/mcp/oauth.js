@@ -34,10 +34,15 @@ const NONCE_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 
 const isString = (v) => typeof v === 'string' && v.length > 0;
 
+// Marks the app state of an MCP flow, so its Bluesky callback is still known
+// to be MCP after the pending record has been swept.
+const MCP_STATE_PREFIX = 'mcp:';
+
 // id → pending flow record. kind 'consent' is the page awaiting a decision;
 // 'allowed' is a consent given and waiting for a handle; 'atproto' is keyed by
-// the state sent to the PDS. All in-memory: nothing here outlives a restart,
-// and a person whose flow was interrupted simply starts again from the app.
+// the app state given to the ATProto SDK. All in-memory: nothing here outlives
+// a restart, and a person whose flow was interrupted simply starts again from
+// the app.
 const pendingFlows = new Map();
 // code → { mcpClientId, did, handle, codeChallenge, redirectUri, createdAt }.
 // The DID rides on the code; the client is linked only when it is exchanged.
@@ -64,7 +69,8 @@ function sweep(map, ttl) {
 
 function addPending(record) {
   sweep(pendingFlows, PENDING_TTL_MS);
-  const id = crypto.randomBytes(16).toString('hex');
+  const prefix = record.kind === 'atproto' ? MCP_STATE_PREFIX : '';
+  const id = prefix + crypto.randomBytes(16).toString('hex');
   pendingFlows.set(id, { ...record, createdAt: Date.now() });
   return id;
 }
@@ -448,19 +454,17 @@ router.post('/handle', express.urlencoded({ extended: false, limit: '4kb' }), as
 // calls tryMcpCallback() to issue the one-time code.
 
 /**
- * The live 'atproto' pending record for a Bluesky callback state, `{ expired:
- * true }` for a state that belonged to an MCP flow past its time limit, or
- * null when this callback is not an MCP flow. An expired MCP flow must be
- * answered as MCP — the error page — never fall through to web sign-in.
+ * The live 'atproto' pending record for a Bluesky callback, `{ expired: true }`
+ * for an MCP flow past its time limit (swept or not), or null when this
+ * callback is not an MCP flow. An expired MCP flow must be answered as MCP —
+ * the error page — never fall through to web sign-in.
+ *
+ * @param {string} appState - the state we gave the SDK, not the one in the
+ *                            callback URL, which the SDK generates itself
  */
-export function beginMcpCallback(state) {
-  const pending = isString(state) ? pendingFlows.get(state) : undefined;
-  if (!pending || pending.kind !== 'atproto') return null;
-  if (pending.createdAt < Date.now() - PENDING_TTL_MS) {
-    dropPending(state);
-    return { expired: true };
-  }
-  return pending;
+export function beginMcpCallback(appState) {
+  if (!isString(appState) || !appState.startsWith(MCP_STATE_PREFIX)) return null;
+  return peekPending(appState, 'atproto') ?? { expired: true };
 }
 
 /**
@@ -468,7 +472,7 @@ export function beginMcpCallback(state) {
  * signed-in account and return the redirect URL for the MCP client. Binds
  * nothing; the account is linked to the client only when the code is exchanged.
  *
- * @param {string} state - the internal state sent to the PDS
+ * @param {string} state - the app state given to the ATProto SDK
  * @param {string} did - the authenticated user's DID
  * @param {string} handle - the authenticated user's handle
  * @returns {string|null} redirect URL for the MCP client, or null if this is
