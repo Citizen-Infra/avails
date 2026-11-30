@@ -163,8 +163,12 @@ router.get('/callback', async (req, res, next) => {
     // behind. The whole MCP flow is bound to the browser that opened the
     // consent page, so the Bluesky callback must present that browser's flow
     // cookie.
-    const callbackState = params.get('state');
-    const mcpPending = beginMcpCallback(callbackState);
+    //
+    // The `state` in the URL is the SDK's own value. Ours is the appState the
+    // SDK stored under it, read here because callback() only returns it after
+    // the code has been exchanged.
+    const appState = oauthStateStore.get(params.get('state'))?.appState;
+    const mcpPending = beginMcpCallback(appState);
     if (mcpPending) {
       if (mcpPending.expired) {
         console.warn('MCP callback refused: sign-in window expired');
@@ -178,7 +182,7 @@ router.get('/callback', async (req, res, next) => {
       const result = await client.callback(params);
       const did = result.session.did || result.session.sub;
       const handle = await resolveHandle(did);
-      const redirectUrl = await tryMcpCallback(callbackState, did, handle);
+      const redirectUrl = await tryMcpCallback(appState, did, handle);
       if (!redirectUrl) return sendMcpErrorPage(res);
       return redirectMcpClient(res, redirectUrl);
     }
