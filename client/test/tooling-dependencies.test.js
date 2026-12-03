@@ -14,8 +14,10 @@ test('generator and PostCSS adapter are dev dependencies, not browser libraries'
     assert.equal(lock[''].dependencies[name], undefined)
     assert.equal(lock['node_modules/' + name].dev, true)
   }
+  // shadcn >= 4.24 no longer bundles an MCP server. If one of these returns,
+  // review it as new tooling surface before relaxing this check.
   for (const name of ['@modelcontextprotocol/sdk', 'express', 'proxy-addr']) {
-    assert.equal(lock['node_modules/' + name].dev, true)
+    assert.equal(lock['node_modules/' + name], undefined, `${name} is back in the client tree`)
   }
 })
 
@@ -40,11 +42,11 @@ test('application JavaScript does not import the Node-only dev tooling', () => {
 
 test('CI and Railway still install build dependencies before building the client', () => {
   const ci = read('../.github/workflows/ci.yml')
-  const railway = JSON.parse(read('../railway.json'))
+  const railway = read('../.railway/railway.ts')
   const install = ci.indexOf('cd client && npm ci'), build = ci.indexOf('cd client && npm run build')
   assert.ok(install >= 0 && build > install)
-  assert.match(railway.build.buildCommand, /cd client && npm install --include=dev && npm run build/)
-  assert.equal(railway.deploy.startCommand, 'cd server && node src/index.js')
+  assert.match(railway, /buildCommand: "cd client && npm install --include=dev && npm run build/)
+  assert.match(railway, /start: "cd server && node src\/index\.js"/)
   assert.match(read('postcss.config.js'), /'@tailwindcss\/postcss'/)
 })
 
@@ -59,13 +61,11 @@ test('runtime framework and Tailwind compiler lines are preserved without forced
 })
 
 for (const [name, minimum] of [
-  ['shadcn', '4.22.1'],
+  ['shadcn', '4.24.0'],
   ['vite', '7.3.7'],
   ['postcss', '8.5.31'],
   ['esbuild', '0.28.2'],
   ['@babel/core', '7.29.7'],
-  ['@modelcontextprotocol/sdk', '1.32.2'],
-  ['proxy-addr', '2.0.8'],
   ['zod', '4.6.7'],
 ]) {
   test(`installed tooling ${name} meets the reviewed security floor ${minimum}`, () => {
