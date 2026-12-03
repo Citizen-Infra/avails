@@ -21,7 +21,6 @@ export default defineRailway(() => {
         "server/package-lock.json",
         "lexicons/**",
         ".railwayignore",
-        "railway.json",
       ],
     },
     start: "cd server && node src/index.js",
