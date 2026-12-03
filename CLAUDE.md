@@ -59,9 +59,9 @@ Always use `frontend-design` skill for visual/UI tasks. Always query shadcn MCP 
 ## Deployment
 
 Railway (single service, Nixpacks builder). Custom domain: **avails.citizeninfra.org** (since 2026-08-04, #150). `avails.zhgnv.com` is still a Railway domain on the same service but no longer serves — `LEGACY_HOSTS` makes it 308 to the live host.
-- `railway.json` configures build command, start command, and `watchPatterns` (only code changes trigger deploys)
+- `.railway/railway.ts` defines the production build, start, health check, restart policy, and `watchPatterns`. Both `client/package-lock.json` and `server/package-lock.json` trigger deploys. Review `railway config plan` before applying changes.
 - `.node-version` = 22 (required for Vite 7 + Tailwind v4)
-- Railway volume mounted at `/data` for session persistence
+- The `avails-web` IaC partial owns the existing `avails-web-volume`, mounted at `/data` for session persistence. Keep the mount, size, and region unchanged when editing app settings.
 - `Procfile`: `web: cd server && node src/index.js`
 
 ### Environment variables
