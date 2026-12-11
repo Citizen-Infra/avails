@@ -6,3 +6,6 @@ src/lexicons/
 
 # subagent-driven-development scratch
 .superpowers/
+
+# Process notes are private; they live in the CIBC brain
+docs/process-notes.md
