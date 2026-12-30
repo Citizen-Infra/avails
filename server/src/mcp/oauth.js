@@ -13,7 +13,7 @@ import { Router } from 'express';
 import express from 'express';
 import crypto from 'node:crypto';
 import { getClient as getOAuthClient } from '../routes/auth.js';
-import { registerClient, getClient, validRedirectUri } from './clients.js';
+import { registerClient, getClient, validRedirectUri, withClientLock } from './clients.js';
 import { signToken } from './jwt.js';
 import { getExternalBase } from './issuers.js';
 import { markDirty, saveStoreNow } from '../lib/persistence.js';
@@ -47,20 +47,6 @@ const pendingFlows = new Map();
 // code → { mcpClientId, did, handle, codeChallenge, redirectUri, createdAt }.
 // The DID rides on the code; the client is linked only when it is exchanged.
 const authCodes = new Map();
-const refreshingClients = new Set();
-
-// Serializes token issuance per client. A refresh and an exchange for the same
-// client both mutate the client record and roll back on failure, so they must
-// not interleave. A waiter never inherits the holder's rejection.
-const exchangeLocks = new Map();
-function withClientLock(clientId, fn) {
-  const previous = exchangeLocks.get(clientId) ?? Promise.resolve();
-  const run = previous.then(fn, fn);
-  const tail = run.then(() => {}, () => {});
-  exchangeLocks.set(clientId, tail);
-  tail.then(() => { if (exchangeLocks.get(clientId) === tail) exchangeLocks.delete(clientId); });
-  return run;
-}
 
 function sweep(map, ttl) {
   const cutoff = Date.now() - ttl;
@@ -240,11 +226,11 @@ function refreshHash(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function mintAccessToken({ did, handle, clientId }) {
+function mintAccessToken({ did, handle, clientId, generation }) {
   const base = getExternalBase();
   return signToken(getJwtSecret(), {
     sub: did, iss: base, aud: base, client_id: clientId,
-    mcp_client_id: clientId, handle,
+    mcp_client_id: clientId, handle, generation,
   }, 24 * 60 * 60);
 }
 
@@ -275,7 +261,7 @@ async function issueTokens(client, { did, handle }) {
     throw error;
   }
   return {
-    access_token: mintAccessToken({ did, handle, clientId: client.client_id }),
+    access_token: mintAccessToken({ did, handle, clientId: client.client_id, generation: client.generation }),
     token_type: 'Bearer',
     expires_in: 24 * 60 * 60,
     refresh_token: refreshToken,
@@ -399,6 +385,7 @@ router.get('/authorize', async (req, res) => {
       : crypto.randomBytes(16).toString('base64url');
     const consentId = addPending({
       kind: 'consent',
+      generation: mcpClient.generation,
       mcpClientId: client_id,
       redirectUri,
       codeChallenge: code_challenge,
@@ -497,6 +484,7 @@ export async function tryMcpCallback(state, did, handle) {
   sweep(authCodes, CODE_TTL_MS);
   authCodes.set(code, {
     mcpClientId: pending.mcpClientId,
+    generation: pending.generation,
     did,
     handle,
     codeChallenge: pending.codeChallenge,
@@ -514,25 +502,21 @@ router.post('/token', express.urlencoded({ extended: false, limit: '16kb' }), as
 
     if (grant_type === 'refresh_token') {
       const client = isString(client_id) ? getClient(client_id) : null;
-      if (!client || !client.did
-        || client.refreshDid !== client.did // no saved account, or a different one: refused
-        || !isString(refresh_token)
-        || !client.refreshTokenHash || !Number.isFinite(client.refreshTokenExpiresAt)
-        || client.refreshTokenExpiresAt <= Date.now()
-        || refreshingClients.has(client_id)) {
-        return res.status(400).json({ error: 'invalid_grant' });
-      }
-      const presented = Buffer.from(refreshHash(refresh_token), 'hex');
-      const stored = Buffer.from(client.refreshTokenHash, 'hex');
-      if (presented.length !== stored.length || !crypto.timingSafeEqual(presented, stored)) {
-        return res.status(400).json({ error: 'invalid_grant' });
-      }
-      refreshingClients.add(client_id);
-      try {
-        return res.json(await withClientLock(client_id, () => issueTokens(client, { did: client.refreshDid, handle: client.handle })));
-      } finally {
-        refreshingClients.delete(client_id);
-      }
+      if (!client || !isString(refresh_token)) return res.status(400).json({ error: 'invalid_grant' });
+      // Validate inside the same lock as rotation and disconnect. A queued
+      // request must never rely on a verifier that has since been replaced.
+      const tokens = await withClientLock(client_id, () => {
+        if (!client.did || client.refreshDid !== client.did || !client.refreshTokenHash
+          || !Number.isFinite(client.refreshTokenExpiresAt) || client.refreshTokenExpiresAt <= Date.now()) {
+          return null;
+        }
+        const presented = Buffer.from(refreshHash(refresh_token), 'hex');
+        const stored = Buffer.from(client.refreshTokenHash, 'hex');
+        if (presented.length !== stored.length || !crypto.timingSafeEqual(presented, stored)) return null;
+        return issueTokens(client, { did: client.did, handle: client.handle });
+      });
+      if (!tokens) return res.status(400).json({ error: 'invalid_grant' });
+      return res.json(tokens);
     }
 
     if (grant_type !== 'authorization_code') {
@@ -575,14 +559,18 @@ router.post('/token', express.urlencoded({ extended: false, limit: '16kb' }), as
     // two accounts can never both succeed, and a failed save rolls back only
     // this exchange's changes.
     const outcome = await withClientLock(client_id, async () => {
+      if (client.generation !== authCode.generation) {
+        return { status: 400, body: { error: 'invalid_grant' } };
+      }
       if (client.did && client.did !== authCode.did) {
         console.warn(`MCP token: client ${client_id} is bound to ${client.did}; refused a code for ${authCode.did}`);
         return { status: 400, body: { error: 'invalid_grant' } };
       }
-      const previous = { did: client.did, handle: client.handle, boundAtSec: client.boundAtSec };
+      const previous = { did: client.did, handle: client.handle, boundAtSec: client.boundAtSec, linkedRedirect: client.linkedRedirect };
       const newlyBound = !client.did;
       client.did = authCode.did;
       client.handle = authCode.handle;
+      client.linkedRedirect = authCode.redirectUri;
       // Access tokens issued before the current link are void: a pre-fix token
       // stays invalid even after the same account reconnects.
       if (newlyBound) client.boundAtSec = Math.floor(Date.now() / 1000);
@@ -593,6 +581,7 @@ router.post('/token', express.urlencoded({ extended: false, limit: '16kb' }), as
         client.did = previous.did;
         client.handle = previous.handle;
         client.boundAtSec = previous.boundAtSec;
+        client.linkedRedirect = previous.linkedRedirect;
         markDirty('mcp-clients');
         return { failure: error };
       }

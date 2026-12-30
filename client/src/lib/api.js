@@ -19,6 +19,22 @@ export async function apiFetch(path, options = {}) {
 }
 
 export async function getSession() { return apiFetch('/api/auth/session'); }
+export async function signOut() {
+  const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+  if (!response.ok) throw new Error('Could not sign out. Reload and try again.');
+}
+export async function listAssistants() {
+  const { assistants } = await apiFetch('/api/auth/assistants', { cache: 'no-store' });
+  return assistants;
+}
+export async function disconnectAssistant(id) {
+  const response = await fetch(`/api/auth/assistants/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: { 'X-Avails-Action': 'disconnect' },
+  });
+  if (response.status !== 204) throw new Error('Could not disconnect this assistant.');
+}
 export async function createPoll(data) { return trackCompletion(apiFetch('/api/polls', { method: 'POST', body: JSON.stringify(data) }), 'poll_created'); }
 export async function getPoll(did, rkey) { return apiFetch(`/api/polls/${did}/${rkey}`); }
 export async function submitResponse(did, rkey, data) { return trackCompletion(apiFetch(`/api/polls/${did}/${rkey}/responses`, { method: 'POST', body: JSON.stringify(data) }), 'response_submitted'); }
