@@ -1,7 +1,8 @@
+import { pollPath, responseKeys } from '@/lib/pollPath'
 import Logo from '@/components/Logo'
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { useParams } from 'react-router'
-import { getPoll, getSession, submitResponse, updateResponse, finalizePoll, unfinalizePoll, deleteResponse, publishToCommunityFeed, setGoogleCalendarEvent, getCommunities, updatePoll, setMeetingLink } from '@/lib/api'
+import { resolvePollSlug, getPoll, getSession, submitResponse, updateResponse, finalizePoll, unfinalizePoll, deleteResponse, publishToCommunityFeed, setGoogleCalendarEvent, getCommunities, updatePoll, setMeetingLink } from '@/lib/api'
 import {
   isGoogleConfigured,
   requestGoogleAccess,
@@ -42,7 +43,30 @@ function hostOf(url) {
 }
 
 export default function PollView() {
-  const { did, rkey } = useParams()
+  const { did, rkey, slug } = useParams()
+  if (slug) return <SharedPoll key={slug} slug={slug} />
+  return <Poll key={pollPath({ did, rkey })} did={did} rkey={rkey} />
+}
+
+function SharedPoll({ slug }) {
+  const [identity, setIdentity] = useState(null)
+  const [error, setError] = useState(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    resolvePollSlug(slug, controller.signal).then(setIdentity).catch(err => {
+      if (!controller.signal.aborted) setError(err.message)
+    })
+    return () => controller.abort()
+  }, [slug])
+  if (error) return <main className="mx-auto max-w-lg p-6"><p role="alert">{error}</p><a href="/">Go to Avails</a></main>
+  if (!identity) return <p role="status" className="p-6 text-center">Loading poll…</p>
+  return <Poll did={identity.did} rkey={identity.rkey} />
+}
+
+function Poll({ did, rkey }) {
+  const [slug, setSlug] = useState(null)
+  const storageKeys = useMemo(() => responseKeys({ did, rkey }), [did, rkey])
+  const shareUrl = window.location.origin + pollPath({ did, rkey, slug })
 
   const [poll, setPoll] = useState(null)
   const [responses, setResponses] = useState([])
@@ -53,14 +77,17 @@ export default function PollView() {
   // Restore prior-submission identity from localStorage so guests can
   // edit/delete their response after a refresh. Signed-in users match by
   // DID in a later effect; this is the fallback for anonymous responders.
-  const savedResponse = (() => {
+  const [savedResponse] = useState(() => {
     try {
-      const raw = localStorage.getItem(`avails:response:${window.location.pathname}`)
-      return raw ? JSON.parse(raw) : null
+      for (const key of storageKeys) {
+        const raw = localStorage.getItem(key)
+        if (raw) return JSON.parse(raw)
+      }
+      return null
     } catch {
       return null
     }
-  })()
+  })
 
   const [participant, setParticipant] = useState(
     savedResponse?.name
@@ -169,6 +196,7 @@ export default function PollView() {
         getPoll(did, rkey),
         getSession().catch(() => null),
       ])
+      setSlug(pollData.slug)
       setPoll(pollData.poll)
       setResponses(normalizeResponses(pollData.responses))
       setSession(sessionData)
@@ -233,10 +261,10 @@ export default function PollView() {
     } else {
       // Stale rkey — response was deleted server-side or the PDS lost it.
       // Clear local state so the user can re-submit without confusion.
-      localStorage.removeItem(`avails:response:${window.location.pathname}`)
+      storageKeys.forEach(key => localStorage.removeItem(key))
       setResponseRkey(null)
     }
-  }, [responseRkey, responses, submitted, editing, participant, poll?.timezone])
+  }, [responseRkey, responses, submitted, editing, participant, poll?.timezone, storageKeys])
 
   // Compute which grid slots fall within the scheduled time
   // Must be before early returns to maintain stable hook order
@@ -294,7 +322,7 @@ export default function PollView() {
         setResponseRkey(result.responseRkey)
         try {
           localStorage.setItem(
-            `avails:response:${window.location.pathname}`,
+            storageKeys[0],
             JSON.stringify({
               responseRkey: result.responseRkey,
               name: info.name,
@@ -370,7 +398,7 @@ export default function PollView() {
     setMySlots(new Set())
     setSubmitted(false)
     setParticipant(null)
-    localStorage.removeItem(`avails:response:${window.location.pathname}`)
+    storageKeys.forEach(key => localStorage.removeItem(key))
     const updated = await getPoll(did, rkey)
     setResponses(normalizeResponses(updated.responses))
   }
@@ -379,7 +407,7 @@ export default function PollView() {
     const tz = poll?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone
     const startDt = new Date(finalTime)
     const endDt = new Date(startDt.getTime() + finalDuration * 60 * 1000)
-    const pollUrl = `${window.location.origin}/p/${did}/${rkey}`
+    const pollUrl = shareUrl
 
     const eventBody = {
       summary: poll.title,
@@ -641,9 +669,8 @@ export default function PollView() {
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
         <PollHeader
+          shareUrl={shareUrl}
           poll={poll}
-          did={did}
-          rkey={rkey}
           isCreator={isCreator}
           onEditClick={() => setShowEditPoll(true)}
           onDeleteClick={() => setShowDeletePoll(true)}

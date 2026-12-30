@@ -1,4 +1,4 @@
-import { indexPoll, updatePollStatus, updatePollCommunity, updatePollPublished, listByCommunity, removePoll } from '../lib/pollIndex.js';
+import { pollSlug, indexPoll, updatePollStatus, updatePollCommunity, updatePollPublished, listByCommunity, removePoll } from '../lib/pollIndex.js';
 import { generateIcs } from '../lib/ical.js';
 import { callBookingStore, callBookingResult, bookStandingCall } from '../lib/callBookings.js';
 import { sendEmail } from '../lib/email.js';
@@ -494,7 +494,7 @@ async function createPoll(args, authContext) {
     cid: result.cid,
     rkey,
     did: authContext.did,
-    url: pollUrl(authContext.did, rkey),
+    url: pollUrl(authContext.did, rkey, pollSlug(authContext.did, rkey)),
   });
 }
 
@@ -813,7 +813,7 @@ async function sharePoll({ did, rkey, community, topic, message }, authContext) 
   }
 
   // Format message
-  const url = pollUrl(did, rkey);
+  const url = pollUrl(did, rkey, pollSlug(did, rkey));
 
   const dateList = Array.isArray(poll.dates)
     ? poll.dates.map(d => {

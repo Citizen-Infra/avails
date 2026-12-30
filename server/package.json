@@ -13,6 +13,7 @@
   "dependencies": {
     "@atproto/lex": "^0.0.23",
     "@atproto/oauth-client-node": "^0.2.0",
+    "@napi-rs/canvas": "^1.2.1",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",

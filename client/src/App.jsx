@@ -37,6 +37,7 @@ export default function App() {
             is here for links already pasted somewhere internal. */}
         <Route path="/availability" element={<Navigate to="/standing" replace />} />
         <Route path="/p/:did/:rkey" element={<ErrorBoundary><PollView /></ErrorBoundary>} />
+        <Route path="/p/:slug" element={<ErrorBoundary><PollView /></ErrorBoundary>} />
         <Route path="*" element={<NotFound />} />
       </Routes>
       <AnalyticsConsent />

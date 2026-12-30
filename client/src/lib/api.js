@@ -20,6 +20,9 @@ export async function apiFetch(path, options = {}) {
 
 export async function getSession() { return apiFetch('/api/auth/session'); }
 export async function createPoll(data) { return trackCompletion(apiFetch('/api/polls', { method: 'POST', body: JSON.stringify(data) }), 'poll_created'); }
+export async function resolvePollSlug(slug, signal) {
+  return apiFetch('/api/polls/by-slug/' + encodeURIComponent(slug), { signal });
+}
 export async function getPoll(did, rkey) { return apiFetch(`/api/polls/${did}/${rkey}`); }
 export async function submitResponse(did, rkey, data) { return trackCompletion(apiFetch(`/api/polls/${did}/${rkey}/responses`, { method: 'POST', body: JSON.stringify(data) }), 'response_submitted'); }
 export async function updateResponse(did, rkey, responseRkey, data) { return apiFetch(`/api/polls/${did}/${rkey}/responses/${responseRkey}`, { method: 'PUT', body: JSON.stringify(data) }); }

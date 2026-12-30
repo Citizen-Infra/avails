@@ -84,3 +84,15 @@ describe('GET /:did/:rkey merges creator + service responses', () => {
     assert.deepEqual(receivedPoll, res.body.poll);
   });
 });
+
+it('the public alias resolves only the record identity and rejects unknown slugs', async () => {
+  const { indexPoll, pollSlug } = await import('../src/lib/pollIndex.js');
+  const did = 'did:plc:creator', rkey = 'poll1';
+  indexPoll(did, rkey, { title: 'Team sync', community: 'private' });
+  const app = createApp();
+  const slug = pollSlug(did, rkey);
+  const resolved = await request(app, 'GET', '/api/polls/by-slug/' + slug);
+  assert.deepEqual(resolved.body, { did, rkey });
+  assert.equal((await request(app, 'GET', '/api/polls/' + did + '/' + rkey)).body.slug, slug);
+  assert.equal((await request(app, 'GET', '/api/polls/by-slug/missing')).status, 404);
+});

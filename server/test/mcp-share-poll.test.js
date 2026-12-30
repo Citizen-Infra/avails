@@ -27,3 +27,24 @@ describe('share_poll membership gate', () => {
     assert.equal(telegramCalled, false);
   });
 });
+
+it('uses the indexed link in the returned result and mocked Telegram payload', async () => {
+  const { indexPoll, pollSlug } = await import('../src/lib/pollIndex.js');
+  const did = 'did:plc:creator', rkey = 'fixture';
+  indexPoll(did, rkey, { title: 'Plan together' });
+  process.env.TELEGRAM_BOT_TOKEN = 'fixture';
+  let message;
+  fetchImpl = async (url, options) => {
+    const { pathname } = new URL(url);
+    if (pathname === '/api/memberships') return Response.json({ memberships: [{ community_id: 'test' }] });
+    if (pathname === '/api/config') return Response.json({ communities: { test: { output_channel: 'fixture' } } });
+    if (decodeURIComponent(pathname) === '/' + did) return Response.json({});
+    if (pathname.endsWith('getRecord')) return Response.json({ value: { title: 'Plan together' } });
+    assert.equal(pathname, '/botfixture/sendMessage');
+    message = JSON.parse(options.body).text;
+    return Response.json({ ok: true, result: { message_id: 1 } });
+  };
+  const result = JSON.parse(await callTool('share_poll', { did, rkey, community: 'test' }, { did }));
+  assert.equal(new URL(result.url).pathname, '/p/' + pollSlug(did, rkey));
+  assert.ok(message.endsWith(result.url));
+});

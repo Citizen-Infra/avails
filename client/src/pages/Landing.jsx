@@ -1,3 +1,4 @@
+import { pollPath } from '@/lib/pollPath'
 import AuthButton from '@/components/AuthButton'
 import Logo from '@/components/Logo'
 import PollCreator from '@/components/PollCreator'
@@ -21,7 +22,7 @@ function PollCard({ poll }) {
   const datesSummary = formatDates(poll.dates)
 
   return (
-    <a href={`/p/${poll.did}/${poll.rkey}`} className="block group">
+    <a href={pollPath(poll)} className="block group">
       <Card className="border-border bg-card ring-0 shadow-none hover:border-primary transition-colors rounded-lg py-0">
         <CardContent className="px-5 py-4">
           <div className="flex items-start justify-between gap-3">

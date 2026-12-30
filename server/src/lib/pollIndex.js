@@ -1,16 +1,52 @@
 // Poll index for community-based discovery.
-// key: `${did}/${rkey}` → { did, rkey, title, community, status, responseCount, createdAt, publishedAt }
+// key: `${did}/${rkey}` → { did, rkey, slug, title, community, status, responseCount, createdAt, publishedAt }
 // Persisted to Railway volume via persistence.js.
 
+import { randomBytes } from 'node:crypto';
 import { registerStore, markDirty } from './persistence.js';
 
 const polls = new Map();
 registerStore('poll-index', polls);
 
+// The slug belongs to this index, never to a caller-supplied PDS record.
+// A random suffix avoids predictable collisions and recycling a deleted link.
+const bySlug = new Map();
+
+function assignSlug(entry) {
+  const stem = String(entry.title || '').normalize('NFKD').replace(/\p{M}/gu, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60).replace(/^-|-$/g, '') || 'poll';
+  do {
+    entry.slug = stem + '-' + randomBytes(6).toString('hex');
+  } while (bySlug.has(entry.slug));
+  bySlug.set(entry.slug, { did: entry.did, rkey: entry.rkey });
+}
+
+// Restore existing assignments before allocating any missing legacy slugs.
+export function restorePollSlugs() {
+  bySlug.clear();
+  for (const { slug, did, rkey } of polls.values()) {
+    if (slug) bySlug.set(slug, { did, rkey });
+  }
+  for (const entry of polls.values()) {
+    if (entry.slug) continue;
+    assignSlug(entry);
+    markDirty('poll-index');
+  }
+}
+
+export function pollSlug(did, rkey) {
+  return polls.get(`${did}/${rkey}`)?.slug;
+}
+
+export function resolvePollSlug(slug) {
+  return bySlug.get(slug);
+}
+
 export function indexPoll(did, rkey, poll) {
   const key = `${did}/${rkey}`;
   const existing = polls.get(key);
-  polls.set(key, {
+  const entry = {
+    slug: existing?.slug,
     did,
     rkey,
     title: poll.title,
@@ -21,7 +57,9 @@ export function indexPoll(did, rkey, poll) {
     // Community-feed publish marker (#5 sub-project F). Presence = published.
     // Preserved across re-index (e.g. a title edit) so publishing survives.
     publishedAt: poll.publishedAt ?? existing?.publishedAt ?? null,
-  });
+  };
+  if (!entry.slug) assignSlug(entry);
+  polls.set(key, entry);
   markDirty('poll-index');
 }
 
@@ -67,6 +105,7 @@ export function incrementResponseCount(did, rkey) {
 }
 
 export function removePoll(did, rkey) {
+  bySlug.delete(pollSlug(did, rkey));
   polls.delete(`${did}/${rkey}`);
   markDirty('poll-index');
 }
