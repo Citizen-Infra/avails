@@ -1,7 +1,9 @@
+import { CalendarConflicts, CalendarTags } from './CalendarConflicts'
+import { calendarConflicts } from '@/lib/calendarConflicts'
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react'
 import { cn } from '@/lib/utils'
 import { useGridDates } from '@/lib/useGridDates'
-import { slotOpacity } from '@/lib/gridPresentation'
+import { slotOpacity, gridTime, usesDayPeriod, visibleResponses } from '@/lib/gridPresentation'
 import MeetingLinkField from './MeetingLinkField'
 import '../styles/avail-grid.css'
 
@@ -51,10 +53,14 @@ function computeHeatmap(responses, dates, times) {
 }
 
 export default function SchedulingGrid({
+  page,
+  setPage,
   dates,
   timeRange,
   slotMinutes,
   responses,
+  calendarEvents,
+  focusedName,
   onSelect, // (slots: string[]) => void — called on pointerup with sorted slot keys
   onCancel,
   onConfirm,
@@ -78,11 +84,15 @@ export default function SchedulingGrid({
     () => generateSlots(dates, timeRange, slotMinutes),
     [dates, timeRange, slotMinutes]
   )
-  const heatmap = useMemo(
-    () => computeHeatmap(responses, dates, times),
-    [responses, dates, times]
+  const effectiveResponses = useMemo(
+    () => visibleResponses(responses, focusedName),
+    [responses, focusedName]
   )
-  const totalRespondents = responses.length
+  const heatmap = useMemo(
+    () => computeHeatmap(effectiveResponses, dates, times),
+    [effectiveResponses, dates, times]
+  )
+  const totalRespondents = effectiveResponses.length
 
   // Drag state — all refs except selectedSlots which needs to trigger render
   const downCell = useRef(null)
@@ -92,14 +102,21 @@ export default function SchedulingGrid({
   const [focusCell, setFocusCell] = useState({ row: 0, col: 0 }) // roving tabindex
   const kbAnchor = useRef(null) // keyboard block-selection anchor
   const gridRef = useRef(null)
+  const instructions = useRef(null)
+  useEffect(() => {
+    instructions.current?.focus()
+  }, [])
 
   // Date pagination mirrors AvailGrid. Pages are balanced while staying at seven
   // dates or fewer; selection persists because slot keys are page-independent.
-  const [page, setPage] = useState(0)
   const datePages = useGridDates(dates, gridRef)
   const totalPages = datePages.length
   const pageIndex = Math.min(page, Math.max(0, totalPages - 1))
   const visibleDates = datePages[pageIndex] || []
+  const conflicts = useMemo(
+    () => calendarConflicts(calendarEvents, visibleDates, times, slotMinutes),
+    [calendarEvents, visibleDates, times, slotMinutes]
+  )
   const hasLeft = pageIndex > 0
   const hasRight = pageIndex < totalPages - 1
 
@@ -218,18 +235,20 @@ export default function SchedulingGrid({
   return (
     <div className="space-y-4">
       {/* Scheduling bar */}
-      <div className="rounded-sm bg-primary text-primary-foreground px-6 py-4 space-y-3 xl:space-y-0 xl:flex xl:items-center xl:justify-between xl:gap-4">
-        <p className="text-base font-medium">Select a time block on the grid</p>
+      <div className="rounded-sm bg-primary text-primary-foreground px-6 py-4 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150">
+        <p ref={instructions} tabIndex={-1} className="text-base font-medium">
+          Tap a slot or drag vertically within one day. Each new selection replaces the previous one.
+        </p>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center">
           {/* Add-to-calendar picker */}
           {googleConnected && writableCalendars && writableCalendars.length > 0 ? (
-            <label className="flex items-center gap-2 text-sm">
-              <span className="text-primary-foreground">Add to:</span>
+            <label className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="shrink-0 text-primary-foreground">Add to:</span>
               <select
                 value={chosenCalendarId}
                 onChange={(e) => onChooseCalendar(e.target.value)}
-                className="rounded-sm bg-card text-foreground px-2 py-1.5 text-sm border-0 focus:ring-2 focus:ring-ring"
+                className="min-w-0 rounded-sm bg-card text-foreground px-2 py-1.5 text-sm border-0 focus:ring-2 focus:ring-ring"
               >
                 <option value="none">Don't add</option>
                 {writableCalendars.map((c) => (
@@ -247,17 +266,17 @@ export default function SchedulingGrid({
             </button>
           )}
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
             <button
               onClick={onCancel}
-              className="text-base px-4 py-2 rounded-sm border border-current hover:underline transition-colors"
+              className="min-h-11 text-base px-4 py-2 rounded-sm border border-current hover:underline transition-colors"
             >
               Cancel
             </button>
             <button
               onClick={onConfirm}
               disabled={confirmDisabled}
-              className="text-base px-4 py-2 rounded-sm bg-card text-primary font-medium hover:bg-card/90 transition-colors disabled:opacity-50"
+              className="min-h-11 text-base px-4 py-2 rounded-sm bg-card text-primary font-medium hover:bg-card/90 transition-colors disabled:opacity-50"
             >
               {confirmLoading ? 'Scheduling...' : 'Schedule'}
             </button>
@@ -293,7 +312,7 @@ export default function SchedulingGrid({
             disabled={!hasLeft}
             className={cn('inline-flex h-11 w-11 items-center justify-center rounded-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2', hasLeft ? 'text-foreground hover:bg-muted' : 'text-muted-foreground cursor-default')}
           >
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 4l-6 6 6 6" /></svg>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 4l-6 6 6 6" /></svg>
           </button>
           <div aria-live="polite" className="text-center text-sm font-medium text-foreground-secondary">
             <span>{formatDate(visibleDates[0]).monthDay} — {formatDate(visibleDates[visibleDates.length - 1]).monthDay}</span>
@@ -306,7 +325,7 @@ export default function SchedulingGrid({
             disabled={!hasRight}
             className={cn('inline-flex h-11 w-11 items-center justify-center rounded-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2', hasRight ? 'text-foreground hover:bg-muted' : 'text-muted-foreground cursor-default')}
           >
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="M8 4l6 6-6 6" /></svg>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="M8 4l6 6-6 6" /></svg>
           </button>
         </div>
       )}
@@ -341,24 +360,26 @@ export default function SchedulingGrid({
           {/* Rows */}
           {times.map((time, rowIdx) => (
             <>
-              <div key={`label-${time}`} className={cn('pr-2 flex items-start justify-end', rowIdx > 0 && '-mt-[0.4375rem]')}>
-                <span className={cn(
+              <div key={`label-${time}`} className={cn('flex items-start justify-end', usesDayPeriod ? 'pr-1' : 'pr-2', rowIdx > 0 && '-mt-[0.4375rem]')}>
+                <span data-period={usesDayPeriod || undefined} className={cn(
                   'avails-grid-time tabular-nums',
                   time.endsWith(':00') ? 'text-foreground font-medium' : 'text-muted-foreground'
                 )}>
-                  {time}
+                  {gridTime(time)}
                 </span>
               </div>
               {visibleDates.map((date, colIdx) => {
                 const key = `${date}T${time}`
+                const conflict = conflicts.slots.get(key)
                 const heatCount = heatmap[key] || 0
                 const isPending = dragPending && dragPending.has(key)
                 const isSelected = selectedSlots.has(key)
                 const layerCount = heatCount + (isPending || isSelected ? 1 : 0)
                 const fd = formatDate(date)
                 const cellLabel =
-                  `${fd.dayName} ${fd.monthDay} at ${time}` +
+                  `${fd.dayName} ${fd.monthDay} at ${gridTime(time)}` +
                   (heatCount > 0 ? `, ${heatCount} of ${totalRespondents} available` : '') +
+                  (conflict ? `, busy on your calendar: ${conflict.titles}` : '') +
                   (isSelected ? ', selected for the meeting' : '')
 
                 return (
@@ -377,6 +398,7 @@ export default function SchedulingGrid({
                       rowIdx === 0 && 'rounded-t',
                       rowIdx === times.length - 1 && 'rounded-b',
                       layerCount === 0 && 'avail-cell--empty',
+                      conflict && 'avail-cell--busy',
                       isPending && 'avail-cell--pending-schedule',
                       isSelected && !isPending && 'avail-cell--scheduled',
                     )}
@@ -386,6 +408,7 @@ export default function SchedulingGrid({
                     onPointerDown={(e) => handlePointerDown(e, rowIdx, colIdx)}
                     onPointerEnter={(e) => handlePointerEnter(e, rowIdx, colIdx)}
                   >
+                    <CalendarTags conflict={conflict} />
                     {(isPending || isSelected) && (
                       <svg className="avail-cell__mark" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                         <path d="M3 8l3 3 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -398,6 +421,7 @@ export default function SchedulingGrid({
           ))}
         </div>
       </div>
+      <CalendarConflicts entries={conflicts.entries} />
     </div>
   )
 }

@@ -44,10 +44,14 @@ footer a:focus-visible { outline-color: var(--cibc-color-focus-inverse); }
 .avails-landing h1 { font-size: clamp(2.25rem, 1.5rem + 3vw, 4rem); max-width: 18ch; }
 .avails-landing footer { margin-top: 0; }
 .avails-grid-label { font-size: var(--avails-text-caption); line-height: 1.3; }
-.avails-grid-time { font-size: var(--avails-text-caption); line-height: 1; }
+.avails-grid-time { font-size: var(--avails-text-caption); line-height: 1; white-space: nowrap; }
+.avails-grid-time[data-period] { font-size: 0.75rem; }
 /* Dated poll grids are dense paint surfaces, not general-purpose buttons.
-   Keep 24px rows at the default root; weekly pattern geometry stays unchanged. */
+   Keep dense rows on desktop and enlarge the full paint area for touch. */
 .avails-dated-grid { --avails-slot-height: 1.5rem; column-gap: 0; }
+@media (max-width: 49.999rem), (pointer: coarse) {
+  .avails-dated-grid { --avails-slot-height: 2.75rem; }
+}
 .avails-grid-event {
   color: var(--cibc-color-text);
   background: var(--cibc-color-surface);

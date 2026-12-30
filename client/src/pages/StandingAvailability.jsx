@@ -1,3 +1,4 @@
+import { gridTime } from '@/lib/gridPresentation'
 import { useState, useEffect, useCallback } from 'react'
 import AuthButton from '@/components/AuthButton'
 import Logo from '@/components/Logo'
@@ -77,7 +78,7 @@ function groupWeeklyByDay(weekly) {
   const byDay = new Map()
   for (const w of weekly) {
     if (!byDay.has(w.day)) byDay.set(w.day, [])
-    byDay.get(w.day).push(`${w.startTime}–${w.endTime}`)
+    byDay.get(w.day).push(`${gridTime(w.startTime)}–${gridTime(w.endTime)}`)
   }
   return DAY_ORDER.filter((d) => byDay.has(d)).map((d) => ({
     day: d,
@@ -167,11 +168,7 @@ export default function StandingAvailability() {
   }, [session?.did, eventDid])
 
   // Stable identity (setForm itself is guaranteed stable by React) so that
-  // callbacks built on top of updateForm — like handleWeeklyChange below —
-  // can themselves stay stable across renders. WeeklyPatternGrid's commitDrag
-  // lists onChange as a dep and tears down/re-adds a document pointerup
-  // listener whenever it changes, so an unstable onChange here would churn
-  // that listener on every keystroke elsewhere in the form.
+  // callbacks like handleWeeklyChange stay stable across renders.
   const updateForm = useCallback((patch) => {
     setForm((f) => ({ ...f, ...patch }))
   }, [])
@@ -330,7 +327,7 @@ export default function StandingAvailability() {
     <div className="min-h-screen bg-background">
       {/* Header */}
       <header className="border-b border-border">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <a href="/" className="flex items-center gap-2 shrink-0">
             <Logo size={32} />
             <span className="text-xl font-bold tracking-tight text-foreground">Avails</span>
@@ -344,7 +341,7 @@ export default function StandingAvailability() {
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-10">
         {sessionLoading ? (
           <div className="flex justify-center py-32">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-foreground border-t-transparent" />

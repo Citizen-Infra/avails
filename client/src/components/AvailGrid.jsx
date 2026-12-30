@@ -1,3 +1,5 @@
+import { CalendarConflicts, CalendarTags } from './CalendarConflicts'
+import { calendarConflicts } from '@/lib/calendarConflicts'
 import { useRef, useState, useCallback, useMemo, useEffect } from 'react'
 import {
   Tooltip,
@@ -7,7 +9,7 @@ import {
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useGridDates } from '@/lib/useGridDates'
-import { slotOpacity, slotLayerCount } from '@/lib/gridPresentation'
+import { slotOpacity, gridTime, usesDayPeriod, visibleResponses, slotLayerCount } from '@/lib/gridPresentation'
 import '../styles/avail-grid.css'
 
 function generateSlots(dates, timeRange, slotMinutes) {
@@ -50,9 +52,10 @@ function computeHeatmap(responses, dates, times) {
 }
 
 const EMPTY_SET = new Set()
-const EMPTY_OBJ = {}
 
 export default function AvailGrid({
+  page,
+  setPage,
   dates = [],
   timeRange = { start: '09:00', end: '17:00' },
   slotMinutes = 30,
@@ -62,22 +65,18 @@ export default function AvailGrid({
   onSlotsChange,
   readOnly = false,
   focusedName = null,
-  busySlots,
-  slotEvents,
+  calendarEvents,
   scheduledSlots,
   onHoverSlot,
 }) {
   // Stable defaults — never pass new Set() / {} inline (React render loop gotcha)
   mySlots = mySlots || EMPTY_SET
-  busySlots = busySlots || EMPTY_SET
-  slotEvents = slotEvents || EMPTY_OBJ
   scheduledSlots = scheduledSlots || EMPTY_SET
 
   const containerRef = useRef(null)
 
   // Balance dates across pages while keeping seven as the maximum. An eight-date
   // poll is easier to scan as 4 + 4 than as 7 + 1.
-  const [page, setPage] = useState(0)
   const datePages = useGridDates(dates, containerRef)
   const totalPages = datePages.length
   const pageIndex = Math.min(page, Math.max(0, totalPages - 1))
@@ -111,45 +110,23 @@ export default function AvailGrid({
     [dates, timeRange, slotMinutes]
   )
 
-  // When a name is focused, filter responses to just that person's — heatmap
-  // becomes a single-person view (cells they picked = one blue layer, everything
-  // else empty). Outline-style per-cell highlighting is gone in favor of this.
-  const effectiveResponses = useMemo(() => {
-    if (!focusedName) return responses
-    const r = responses.find((r) => r.name === focusedName)
-    return r ? [r] : []
-  }, [responses, focusedName])
-
+  const conflicts = useMemo(
+    () => calendarConflicts(calendarEvents, visibleDates, times, slotMinutes),
+    [calendarEvents, visibleDates, times, slotMinutes]
+  )
+  const effectiveResponses = useMemo(
+    () => visibleResponses(responses, focusedName),
+    [responses, focusedName]
+  )
   const heatmap = useMemo(
     () => computeHeatmap(effectiveResponses, dates, times),
     [effectiveResponses, dates, times]
   )
-
   const totalRespondents = effectiveResponses.length
   const savedMySlots = useMemo(() => {
     const response = myResponseRkey ? responses.find(r => r.uri?.split('/').pop() === myResponseRkey) : null
     return new Set(response?.slots || [])
   }, [responses, myResponseRkey])
-
-  // A compact in-cell tag cannot carry a full calendar title on a phone.
-  // Keep an ordinary native disclosure outside the painting surface, grouped
-  // by contiguous event on the currently visible dates. No provider call or
-  // selection handler belongs to this readout.
-  const calendarConflicts = useMemo(() => {
-    const entries = []
-    for (const date of visibleDates) {
-      for (let row = 0; row < times.length; row++) {
-        const time = times[row]
-        const key = `${date}T${time}`
-        if (!busySlots.has(key)) continue
-        const title = slotEvents[key] || 'Busy on your calendar'
-        const previous = row > 0 ? `${date}T${times[row - 1]}` : null
-        if (previous && busySlots.has(previous) && (slotEvents[previous] || 'Busy on your calendar') === title) continue
-        entries.push({ key, date, time, title })
-      }
-    }
-    return entries
-  }, [visibleDates, times, busySlots, slotEvents])
 
   // Precompute scheduled card positions: for each column, find first scheduled row and span
   const scheduledCards = useMemo(() => {
@@ -295,9 +272,8 @@ export default function AvailGrid({
   function getTooltipContent(date, time) {
     const key = `${date}T${time}`
     const count = heatmap[key] || 0
-    const conflict = busySlots.has(key)
-      ? `Busy on your calendar${slotEvents[key] ? `: ${slotEvents[key]}` : ''}`
-      : null
+    const titles = conflicts.slots.get(key)?.titles
+    const conflict = titles ? `Busy on your calendar: ${titles}` : null
     const names = effectiveResponses
       .filter((r) => r.slots.includes(key))
       .map((r) => r.name)
@@ -363,7 +339,7 @@ export default function AvailGrid({
               disabled={!hasLeft}
               className={cn('inline-flex h-11 w-11 items-center justify-center rounded-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2', hasLeft ? 'text-foreground hover:bg-muted' : 'text-muted-foreground cursor-default')}
             >
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 4l-6 6 6 6"/></svg>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 4l-6 6 6 6"/></svg>
             </button>
             <div aria-live="polite" className="text-center text-sm font-medium text-foreground-secondary">
               <span>{formatDate(visibleDates[0]).monthDay} — {formatDate(visibleDates[visibleDates.length - 1]).monthDay}</span>
@@ -376,7 +352,7 @@ export default function AvailGrid({
               disabled={!hasRight}
               className={cn('inline-flex h-11 w-11 items-center justify-center rounded-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2', hasRight ? 'text-foreground hover:bg-muted' : 'text-muted-foreground cursor-default')}
             >
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="M8 4l6 6-6 6"/></svg>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="M8 4l6 6-6 6"/></svg>
             </button>
           </div>
         )}
@@ -419,15 +395,15 @@ export default function AvailGrid({
               {/* Time label */}
               <div
                 key={`label-${time}`}
-                className={cn('pr-2 flex items-start justify-end', rowIdx > 0 && '-mt-[0.4375rem]')}
+                className={cn('flex items-start justify-end', usesDayPeriod ? 'pr-1' : 'pr-2', rowIdx > 0 && '-mt-[0.4375rem]')}
               >
-                <span className={cn(
+                <span data-period={usesDayPeriod || undefined} className={cn(
                   'avails-grid-time tabular-nums',
                   time.endsWith(':00')
                     ? 'text-foreground font-medium'
                     : 'text-muted-foreground'
                 )}>
-                  {time}
+                  {gridTime(time)}
                 </span>
               </div>
 
@@ -437,7 +413,7 @@ export default function AvailGrid({
                 // When a name is focused, the grid is a view of their availability —
                 // drop the personal state so we don't mix two lenses at once.
                 const isMine = mySlots.has(key) && !focusedName
-                const isBusy = busySlots.has(key)
+                const conflict = conflicts.slots.get(key)
                 const isScheduled = scheduledSlots.has(key)
                 const heatCount = heatmap[key] || 0
                 const tooltipText = getTooltipContent(date, time)
@@ -451,17 +427,11 @@ export default function AvailGrid({
                   preview: isPendingAdd ? 'add' : isPendingRemove ? 'remove' : null,
                 })
 
-                // Only show event name on the first slot of a contiguous event
-                const eventName = isBusy ? slotEvents[key] : null
-                const prevKey = rowIdx > 0 ? `${date}T${times[rowIdx - 1]}` : null
-                const prevEventName = prevKey ? slotEvents[prevKey] : null
-                const showEventName = eventName && eventName !== prevEventName
-
                 const fd = formatDate(date)
                 const cellLabel =
-                  `${fd.dayName} ${fd.monthDay} at ${time}` +
+                  `${fd.dayName} ${fd.monthDay} at ${gridTime(time)}` +
                   (totalRespondents > 0 ? `, ${heatCount} of ${totalRespondents} available` : ', no responses yet') +
-                  (isBusy ? `, busy on your calendar${eventName ? `: ${eventName}` : ''}` : '') +
+                  (conflict ? `, busy on your calendar: ${conflict.titles}` : '') +
                   (isScheduled ? ', scheduled time' : '') +
                   (readOnly ? (isMine ? ', your availability' : '') : (isMine ? ', selected' : ', not selected'))
 
@@ -487,7 +457,7 @@ export default function AvailGrid({
                       // Drag preview — highest priority
                       isPendingAdd && 'avail-cell--pending-add',
                       isPendingRemove && 'avail-cell--pending-remove',
-                      isBusy && 'avail-cell--busy',
+                      conflict && 'avail-cell--busy',
                       // The continuous paint layer sits above discrete white slots.
                       // Conflicts remain visible during a personal edit preview.
                       !isPendingAdd && !isPendingRemove && cn(
@@ -501,11 +471,7 @@ export default function AvailGrid({
                     onPointerDown={(e) => handlePointerDown(e, rowIdx, colIdx)}
                     onPointerEnter={(e) => handlePointerEnter(e, rowIdx, colIdx)}
                   >
-                    {showEventName && (
-                      <span className="avails-grid-event absolute left-1 right-1 top-0.5 bottom-0.5 flex items-start rounded px-1.5 py-0.5 leading-tight font-medium truncate pointer-events-none z-[1]">
-                        {eventName}
-                      </span>
-                    )}
+                    <CalendarTags conflict={conflict} />
                     {/* Scheduled time overlay card — rendered on first scheduled cell */}
                     {isScheduled && scheduledCards[colIdx]?.startRow === rowIdx && (
                       <div
@@ -539,22 +505,7 @@ export default function AvailGrid({
           ))}
           </div>
         </div>
-        {calendarConflicts.length > 0 && (
-          <details className="rounded-sm border border-input p-3">
-            <summary className="min-h-11 cursor-pointer py-3 text-base font-medium text-foreground">Calendar conflicts ({calendarConflicts.length})</summary>
-            <ul className="space-y-3 pt-2 text-sm text-foreground-secondary">
-              {calendarConflicts.map(entry => {
-                const date = formatDate(entry.date)
-                return (
-                  <li key={entry.key} style={{ overflowWrap: 'anywhere' }}>
-                    <span className="font-medium text-foreground">{date.dayName} {date.monthDay}, {entry.time}</span>
-                    {' — '}{entry.title}
-                  </li>
-                )
-              })}
-            </ul>
-          </details>
-        )}
+        <CalendarConflicts entries={conflicts.entries} />
       </div>
     </TooltipProvider>
   )
