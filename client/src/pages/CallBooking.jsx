@@ -55,7 +55,7 @@ export default function CallBooking() {
   async function switchAccount() {
     setSaving(true)
     try {
-      await signOut()
+      await signOut(session.did)
       window.location.reload()
     } catch (err) { setError(err.message); setSaving(false) }
   }

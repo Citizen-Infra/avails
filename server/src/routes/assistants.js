@@ -31,11 +31,16 @@ router.get('/', (req, res) => {
   for (const client of mcpClients.values()) {
     if (client.did === req.userDid) assistants.push(describe(client));
   }
-  res.json({ assistants });
+  res.json({ did: req.userDid, assistants });
 });
 
 function validateDisconnect(req, res, next) {
   if (req.get('X-Avails-Action') !== 'disconnect') return res.sendStatus(403);
+  // The cookie authenticates the user. The header binds the confirmation
+  // to the identity shown in the tab, even after a switch elsewhere.
+  const expected = req.get('X-Avails-Account');
+  if (!expected) return res.sendStatus(403);
+  if (expected !== req.userDid) return res.sendStatus(409);
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(req.params.id)) return res.sendStatus(400);
   next();
 }

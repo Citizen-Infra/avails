@@ -57,7 +57,7 @@ after(async () => {
 });
 
 const did = 'did:plc:owner';
-const headers = { cookie: 'avails_session=owner', 'X-Avails-Action': 'disconnect' };
+const headers = { cookie: 'avails_session=owner', 'X-Avails-Account': did, 'X-Avails-Action': 'disconnect' };
 sessions.set('owner', { did });
 sessions.set('other', { did: 'did:plc:other' });
 const disconnect = (id, h = headers) => fetch(url + '/' + id, { method: 'DELETE', headers: h });
@@ -94,8 +94,8 @@ it('lists only owned links, disconnects one durably and requires fresh consent e
   assert.deepEqual(list.assistants.map(row => row.id), [a.client_id, b.client_id]);
   assert.deepEqual(Object.keys(list.assistants[0]).sort(), ['connectedAt', 'id', 'name', 'redirectOrigin']);
   assert.equal(list.assistants[0].redirectOrigin, new URL(REDIRECT).origin);
-  const outsider = { ...headers, cookie: 'avails_session=other' };
-  assert.deepEqual(await (await fetch(url, { headers: outsider })).json(), { assistants: [] });
+  const outsider = { ...headers, 'X-Avails-Account': 'did:plc:other', cookie: 'avails_session=other' };
+  assert.deepEqual(await (await fetch(url, { headers: outsider })).json(), { did: 'did:plc:other', assistants: [] });
   assert.equal((await disconnect(a.client_id, outsider)).status, 404);
   assert.equal((await disconnect(a.client_id, { cookie: headers.cookie })).status, 403);
   assert.equal((await context(original)).did, did);
@@ -165,6 +165,21 @@ it('a failed disconnect preserves the grant and the next attempt can succeed', a
   }
   assert.equal((await refresh(client, tokens)).status, 200);
   assert.equal((await disconnect(client.client_id)).status, 204);
+});
+
+it('refuses actions from a tab displaying a different account without changing the active session', async () => {
+  const { body: client } = await registerClient(base);
+  const tokens = await connect(client);
+  const stale = { ...headers, 'X-Avails-Account': 'did:plc:other' };
+  const list = await (await fetch(url, { headers })).json();
+  assert.equal(list.did, did);
+  assert.equal((await disconnect(client.client_id, stale)).status, 409);
+  assert.equal((await disconnect(client.client_id, { cookie: headers.cookie, 'X-Avails-Action': 'disconnect' })).status, 403);
+  const logout = await fetch(base + '/api/auth/logout', { method: 'POST', headers: stale });
+  assert.equal(logout.status, 409);
+  assert.equal(logout.headers.get('set-cookie'), null);
+  assert.equal(sessions.get('owner').did, did);
+  assert.equal((await context(tokens)).did, did);
 });
 
 it('website logout ends the browser session while MCP access and renewal continue', async () => {

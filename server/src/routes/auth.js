@@ -289,6 +289,10 @@ router.get('/session', (req, res) => {
 // POST /api/auth/logout
 router.post('/logout', (req, res) => {
   const sessionId = req.cookies?.avails_session;
+  // Older clients omit this header. Never clear a newly switched account
+  // when a tab specifies which identity it is signing out.
+  const expected = req.get('X-Avails-Account');
+  if (expected && getSession(sessionId)?.did !== expected) return res.sendStatus(409);
   if (sessionId) {
     deleteSession(sessionId);
   }

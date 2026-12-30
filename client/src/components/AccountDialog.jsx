@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { disconnectAssistant, listAssistants, signOut } from '@/lib/api'
+import { AccountChangedError, disconnectAssistant, listAssistants, signOut } from '@/lib/api'
 
 export default function AccountDialog({ session }) {
   return (
@@ -16,13 +16,14 @@ export default function AccountDialog({ session }) {
             {session.handle ? `@${session.handle}` : session.did}
           </DialogDescription>
         </DialogHeader>
-        <AccountActions />
+        <AccountActions key={session.did} did={session.did} />
       </DialogContent>
     </Dialog>
   )
 }
 
-function AccountActions() {
+function AccountActions({ did }) {
+  const [accountChanged, setAccountChanged] = useState(false)
   const [assistants, setAssistants] = useState(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -31,18 +32,23 @@ function AccountActions() {
 
   useEffect(() => {
     let active = true
-    listAssistants()
+    listAssistants(did)
       .then(items => { if (active) setAssistants(items) })
-      .catch(() => { if (active) setLoadFailed(true) })
+      .catch(err => {
+        if (!active) return
+        if (err instanceof AccountChangedError) setAccountChanged(true)
+        else setLoadFailed(true)
+      })
     return () => { active = false }
-  }, [])
+  }, [did])
 
   async function handleSignOut() {
     setBusy(true)
     try {
-      await signOut()
+      await signOut(did)
       window.location.href = '/'
-    } catch {
+    } catch (err) {
+      if (err instanceof AccountChangedError) return setAccountChanged(true)
       setError('Could not sign out. Reload and try again.')
       setBusy(false)
     }
@@ -52,14 +58,24 @@ function AccountActions() {
     setBusy(true)
     setError('')
     try {
-      await disconnectAssistant(id)
+      await disconnectAssistant(id, did)
       setAssistants(items => items.filter(item => item.id !== id))
       setConfirmId(null)
-    } catch {
+    } catch (err) {
+      if (err instanceof AccountChangedError) return setAccountChanged(true)
       setError('Could not disconnect this assistant. Reopen Account to check its status.')
     } finally {
       setBusy(false)
     }
+  }
+
+  if (accountChanged) {
+    return (
+      <div className="space-y-2">
+        <p role="alert">Your account changed. Reload this page to see the current account.</p>
+        <Button onClick={() => window.location.reload()}>Reload page</Button>
+      </div>
+    )
   }
 
   return (
