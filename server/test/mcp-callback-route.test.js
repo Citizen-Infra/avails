@@ -134,6 +134,56 @@ async function atMinutesFromNow(minutes, fn) {
 }
 
 describe('the return from Bluesky for an MCP sign-in', () => {
+  for (const prefilled of [false, true]) {
+    it(`keeps the browser binding through slow steps with a ${prefilled ? 'prefilled' : 'manually entered'} handle`, async () => {
+      const { body: client } = await registerClient(base);
+      const page = await openConsent(base, {
+        response_type: 'code', client_id: client.client_id, redirect_uri: REDIRECT,
+        state: 'slow', code_challenge: pkce().challenge, code_challenge_method: 'S256',
+        ...(prefilled ? { handle: pds } : {}),
+      });
+      // Node fetch has no cookie jar. Apply the browser's Max-Age rule on
+      // each response, including redirects. No Set-Cookie keeps the old expiry.
+      let expiresAt = 0;
+      function remember(response) {
+        const header = response.headers.getSetCookie().find(c => c.startsWith(page.cookie + ';'));
+        if (!header) return;
+        assert.match(header, /^__Host-avails_mcp_flow=/);
+        for (const attr of ['Path=/', 'Secure', 'HttpOnly', 'SameSite=Lax', 'Max-Age=600']) {
+          assert.ok(header.split('; ').includes(attr), attr);
+        }
+        assert.doesNotMatch(header, /; Domain=/i);
+        expiresAt = Date.now() + Number(header.match(/Max-Age=(\d+)/i)[1]) * 1000;
+      }
+      const cookie = () => Date.now() < expiresAt ? page.cookie : undefined;
+      remember(page.res);
+      let flowId;
+      await atMinutesFromNow(6, async () => {
+        const allowed = await formPost(`${base}/mcp/consent`, { consent_id: page.consentId, decision: 'allow' },
+          { cookie: cookie(), origin: base });
+        assert.equal(allowed.status, prefilled ? 302 : 200);
+        remember(allowed);
+        if (!prefilled) flowId = (await allowed.text()).match(/name="flow_id" value="([0-9a-f]+)"/)[1];
+      });
+      if (!prefilled) {
+        await atMinutesFromNow(12, async () => {
+          const started = await formPost(`${base}/mcp/handle`, { flow_id: flowId, handle: pds },
+            { cookie: cookie(), origin: base });
+          assert.equal(started.status, 302);
+          remember(started);
+        });
+      }
+      await atMinutesFromNow(prefilled ? 12 : 18, async () => {
+        const response = await returnFromBluesky(sentState, cookie());
+        assert.equal(response.status, 302);
+        const target = new URL(response.headers.get('location'));
+        assert.equal(target.searchParams.get('state'), 'slow');
+        assert.ok(target.searchParams.get('code'));
+        assertNoWebSignIn(response);
+      });
+    });
+  }
+
   it('returns to the app with a code that signs in that account', async () => {
     const flow = await startMcpSignIn();
     const response = await returnFromBluesky(flow.state, flow.cookie);
@@ -159,6 +209,7 @@ describe('the return from Bluesky for an MCP sign-in', () => {
   it('refuses a browser without the flow cookie, and the right browser can still finish', async () => {
     const flow = await startMcpSignIn();
     await assertRefused(await returnFromBluesky(flow.state));
+    await assertRefused(await returnFromBluesky(flow.state, flow.cookie.replace(/^__Host-/, '')));
     const response = await returnFromBluesky(flow.state, flow.cookie);
     assert.ok(response.headers.get('location')?.startsWith(`${REDIRECT}?`));
   });

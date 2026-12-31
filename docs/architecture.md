@@ -29,6 +29,14 @@ The callback checks that cookie before exchanging a code, leaving the original
 sign-in usable if another browser presents the callback. MCP consent uses its
 own flow cookie. Both flows use the same protected OAuth transport.
 
+Each MCP step has a separate ten-minute deadline. Opening consent, proceeding
+to the handle form and redirecting to Bluesky set the same browser nonce with
+a fresh ten-minute cookie lifetime. Renewing the cookie in another tab cannot
+extend an existing server-side deadline. Production and HTTPS deployments
+use `__Host-avails_mcp_flow` (Secure, HttpOnly, SameSite=Lax, Path=/, no Domain).
+Local HTTP development uses `avails_mcp_flow`. Changing names requires a fresh
+sign-in for flows already in progress. Existing connections keep their tokens.
+
 ### OAuth/DID response budgets
 
 `lib/budgetedOAuthClient.js` injects a bounded transport for remote OAuth metadata,
