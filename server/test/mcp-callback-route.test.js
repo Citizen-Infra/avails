@@ -198,11 +198,71 @@ describe('the return from Bluesky for an MCP sign-in', () => {
 });
 
 describe('the return from Bluesky for a website sign-in', () => {
-  async function webSignIn(query = {}, cookie) {
-    const login = await fetch(`${base}/api/auth/login?${new URLSearchParams({ handle: pds, ...query })}`, { redirect: 'manual' });
+  async function startWebSignIn(query = {}, cookie) {
+    const login = await fetch(`${base}/api/auth/login?${new URLSearchParams({ handle: pds, ...query })}`, {
+      redirect: 'manual', headers: cookie ? { cookie } : {},
+    });
     assert.equal(login.status, 302);
-    return returnFromBluesky(sentState, cookie);
+    const flowCookie = login.headers.get('set-cookie');
+    assert.match(flowCookie, /^__Host-avails_web_flow=/);
+    assert.match(flowCookie, /; Secure/);
+    assert.match(flowCookie, /; Path=\/;/);
+    assert.doesNotMatch(flowCookie, /; Domain=/i);
+    assert.match(flowCookie, /HttpOnly/);
+    assert.match(flowCookie, /SameSite=Lax/);
+    assert.ok(!flowCookie.includes(sentState), 'the public SDK state is not the browser secret');
+    return { state: sentState, cookie: flowCookie.split(';')[0] };
   }
+
+  async function webSignIn(query = {}, cookie) {
+    const flow = await startWebSignIn(query, cookie);
+    return returnFromBluesky(flow.state, [cookie, flow.cookie].filter(Boolean).join('; '));
+  }
+
+  it('refuses a missing or different browser cookie without exchanging or consuming the code', async () => {
+    const flow = await startWebSignIn();
+    const other = await startWebSignIn();
+    assert.notEqual(flow.cookie, other.cookie);
+    const ambiguous = new URLSearchParams({ state: flow.state, code: 'test', iss: issuer });
+    ambiguous.append('state', other.state);
+    const refused = await fetch(`${base}/api/auth/callback?${ambiguous}`, {
+      redirect: 'manual', headers: { cookie: flow.cookie },
+    });
+    assert.equal(refused.status, 400);
+    assert.equal(tokenCalls, 0);
+    const previous = { did, handle: 'existing.example.invalid' };
+    sessions.set('existing', previous);
+    for (const cookie of [undefined, other.cookie + '; avails_session=existing']) {
+      const denied = await returnFromBluesky(flow.state, cookie);
+      assert.equal(denied.status, 403);
+      assert.equal(denied.headers.get('set-cookie'), null);
+      assert.equal(tokenCalls, 0);
+      assert.deepEqual([...sessions], [['existing', previous]]);
+    }
+    const response = await returnFromBluesky(flow.state, flow.cookie);
+    assert.equal(response.headers.get('location'), `${base}/`);
+    assert.equal(tokenCalls, 1);
+    assert.equal((await returnFromBluesky(flow.state, flow.cookie)).status, 403);
+    assert.equal(tokenCalls, 1);
+  });
+
+  it('expires a web sign-in even when its cookie is presented later', async () => {
+    const flow = await startWebSignIn();
+    await atMinutesFromNow(11, async () => {
+      const denied = await returnFromBluesky(flow.state, flow.cookie);
+      assert.equal(denied.status, 403);
+      assertNoWebSignIn(denied);
+      assert.equal(tokenCalls, 0);
+    });
+  });
+
+  it('allows parallel website sign-ins from the same browser', async () => {
+    const first = await startWebSignIn();
+    const second = await startWebSignIn({}, first.cookie);
+    assert.equal(first.cookie, second.cookie);
+    assert.equal((await returnFromBluesky(first.state, second.cookie)).status, 302);
+    assert.equal((await returnFromBluesky(second.state, second.cookie)).status, 302);
+  });
 
   it('creates a website session and returns home', async () => {
     const response = await webSignIn();

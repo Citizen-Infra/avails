@@ -66,3 +66,16 @@ export function registerClient(registration) {
 export function getClient(clientId) {
   return mcpClients.get(clientId) || null;
 }
+
+// Serializes token issuance and disconnection per client. A refresh and an exchange for the same
+// client both mutate the client record and roll back on failure, so they must
+// not interleave. A waiter never inherits the holder's rejection.
+const exchangeLocks = new Map();
+export function withClientLock(clientId, fn) {
+  const previous = exchangeLocks.get(clientId) ?? Promise.resolve();
+  const run = previous.then(fn, fn);
+  const tail = run.then(() => {}, () => {});
+  exchangeLocks.set(clientId, tail);
+  tail.then(() => { if (exchangeLocks.get(clientId) === tail) exchangeLocks.delete(clientId); });
+  return run;
+}

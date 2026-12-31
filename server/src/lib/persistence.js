@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from 'fs/promises';
+import { readFile, writeFile, mkdir, rename } from 'fs/promises';
 import path from 'path';
 
 const DATA_DIR = process.env.DATA_DIR || './data';
@@ -17,7 +17,16 @@ export function markDirty(name) {
 
 // Serialize one store to its JSON file. Shared by the periodic flush and by
 // saveStoreNow, so both write the same shape.
-async function writeStore(name, store) {
+function writeStore(name, store) {
+  // A background flush or another client's renewal must never overwrite
+  // an acknowledged disconnect with an older snapshot of the whole map.
+  if (name !== 'mcp-clients') return writeSnapshot(name, store);
+  const write = (store.pending ?? Promise.resolve()).then(() => writeSnapshot(name, store));
+  store.pending = write.catch(() => {});
+  return write;
+}
+
+async function writeSnapshot(name, store) {
   // Custom serializer: strip non-serializable fields (like live oauthSession objects)
   const data = {};
   for (const [key, value] of store.map) {
@@ -30,8 +39,20 @@ async function writeStore(name, store) {
     }
   }
   const filePath = path.join(DATA_DIR, `${name}.json`);
-  await writeFile(filePath, JSON.stringify(data, null, 2));
-  store.dirty = false;
+  const json = JSON.stringify(data, null, 2);
+  if (name === 'mcp-clients') {
+    store.dirty = false;
+    try {
+      await writeFile(filePath + '.tmp', json, { mode: 0o600 });
+      await rename(filePath + '.tmp', filePath);
+    } catch (error) {
+      store.dirty = true;
+      throw error;
+    }
+  } else {
+    await writeFile(filePath, json);
+    store.dirty = false;
+  }
 }
 
 async function saveAll() {

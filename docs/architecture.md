@@ -24,6 +24,11 @@ There is no database. ATProto PDS is the data store:
 4. Creator's OAuth session is used for the creator's own PDS writes (poll create/finalize/unschedule). Participant **responses** no longer ride the creator's session — they go to avails' service repo (see [Service identity](#service-identity)); only the legacy fallback path still uses the creator's session for responses.
 5. Private key for `private_key_jwt` auth stored as base64-encoded JWK in `ATPROTO_PRIVATE_KEY` env var
 
+Website login ties each SDK state to an HttpOnly browser cookie for ten minutes.
+The callback checks that cookie before exchanging a code, leaving the original
+sign-in usable if another browser presents the callback. MCP consent uses its
+own flow cookie. Both flows use the same protected OAuth transport.
+
 ### OAuth/DID response budgets
 
 `lib/budgetedOAuthClient.js` injects a bounded transport for remote OAuth metadata,
@@ -36,6 +41,11 @@ existing safe-fetch default; the structural ceilings are conservative applicatio
 policy, not protocol maxima. Unusually large valid control-plane documents are
 intentionally rejected rather than truncated. Missing or inaccurate Content-Length
 does not bypass streamed byte counting.
+
+`lib/publicOAuthFetch.js` checks IP literals and DNS answers at connection time,
+including new connections made while following redirects. The SDK's HTTPS
+handle lookup uses its own single-use dispatcher with a public address check
+and forbids redirects. Keep the offline transport tests when upgrading Undici.
 
 The SDK's session-construction hook supplies the original transport to PDS record
 requests; no URL-path guessing is used to exempt data traffic. Token refreshes
@@ -227,6 +237,15 @@ Twelve tools:
 | `schedule_call` | Yes (owner or service) | Book a call from members' standing availability — no poll. Resolves a Bluesky-list scope → members' records → best UTC overlap; coverage fallback to a poll + trust split. Takes an optional `idempotencyKey` so a retry returns the first booking rather than making a second. |
 
 ### OAuth
+
+Website logout ends only the browser session. The Account dialog lists the
+signed-in user's assistant links via `GET /api/auth/assistants`. Disconnecting
+one with `DELETE /api/auth/assistants/:id` keeps its registration and removes
+its account link and refresh verifier. The server changes the grant generation
+under the same lock used for exchange and renewal, then saves the client map
+before confirming. Earlier consent flows, codes and access tokens cannot
+restore access after a reconnect. This relies on one server process owning
+the persisted map.
 
 Standard OAuth 2.0 discovery (RFC 9728 + 8414) with PKCE S256 — Claude Code handles auth automatically. Granular ATProto scopes: `repo:chat.avails.scheduling.poll`, `repo:chat.avails.scheduling.response`, and `repo:chat.avails.scheduling.availability`.
 
