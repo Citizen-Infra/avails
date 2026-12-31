@@ -4,7 +4,7 @@ import Logo from '@/components/Logo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { getSession, getCallBooking, decideCallBooking } from '@/lib/api'
+import { getSession, getCallBooking, decideCallBooking, signOut } from '@/lib/api'
 
 export default function CallBooking() {
   const { id } = useParams()
@@ -55,8 +55,7 @@ export default function CallBooking() {
   async function switchAccount() {
     setSaving(true)
     try {
-      const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' })
-      if (!response.ok) throw new Error('Could not sign out. Reload and try again')
+      await signOut(session.did)
       window.location.reload()
     } catch (err) { setError(err.message); setSaving(false) }
   }
@@ -111,6 +110,7 @@ export default function CallBooking() {
         </section>}
         {!loading && session && <div className="mt-8 space-y-3 border-t border-border pt-6">
           <p className="break-words text-sm text-foreground-secondary">Signed in as {session.handle || session.did}</p>
+          <p className="text-sm text-foreground-secondary">Switching accounts signs you out in this browser. Your assistants stay connected.</p>
           <Button variant="outline" disabled={saving} className="min-h-11" onClick={switchAccount}>Use a different account</Button>
         </div>}
       </main>

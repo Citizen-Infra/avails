@@ -1,6 +1,7 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { ATPROTO_SCOPE } from '../lib/oauthScopes.js';
-import { BudgetedOAuthClient } from '../lib/budgetedOAuthClient.js';
+import { BudgetedOAuthClient, fetchOAuth } from '../lib/budgetedOAuthClient.js';
 import { JoseKey } from '@atproto/jwk-jose';
 import { createSession, deleteSession, getSession, sessions } from '../lib/sessionStore.js';
 import { registerStore, markDirty } from '../lib/persistence.js';
@@ -13,6 +14,24 @@ const router = Router();
 // In-memory stores for the ATProto OAuth client
 // stateStore: temporary OAuth flow state (CSRF protection), keyed by random state string
 const oauthStateStore = new Map();
+const WEB_FLOW_TTL_MS = 10 * 60 * 1000;
+const NONCE = /^[a-f0-9]{64}$/;
+
+function webFlowCookie() {
+  const secure = process.env.NODE_ENV === 'production' || process.env.ATPROTO_REDIRECT_URI?.startsWith('https://');
+  return { name: secure ? '__Host-avails_web_flow' : 'avails_web_flow', secure };
+}
+
+// The SDK sends its own state to the provider and keeps this application
+// state on the server. The browser nonce may span tabs, each of which gets
+// an independent, single-use SDK state and expiry.
+function matchesWebFlow(appState, cookie) {
+  if (typeof appState !== 'string' || typeof cookie !== 'string' || !NONCE.test(cookie)) return false;
+  const [kind, expires, nonce] = appState.split(':');
+  return kind === 'web' && Number(expires) > Date.now() && NONCE.test(nonce)
+    && timingSafeEqual(Buffer.from(cookie), Buffer.from(nonce));
+}
+
 // oauthSessionStore: ATProto session data keyed by DID — managed by the OAuth client itself
 // Persisted to disk so sessions survive deploys
 export const oauthSessionStore = new Map();
@@ -90,7 +109,12 @@ export async function getClient() {
     requestLock,
 
     stateStore: {
-      async set(key, value) { oauthStateStore.set(key, value); },
+      async set(key, value) {
+        oauthStateStore.set(key, value);
+        if (value.appState?.startsWith('web:')) {
+          setTimeout(() => oauthStateStore.delete(key), WEB_FLOW_TTL_MS).unref();
+        }
+      },
       async get(key) { return oauthStateStore.get(key); },
       async del(key) { oauthStateStore.delete(key); },
     },
@@ -140,12 +164,21 @@ router.get('/login', async (req, res, next) => {
     const ac = new AbortController();
     req.on('close', () => ac.abort());
 
+    const { name, secure } = webFlowCookie();
+    const existing = req.cookies?.[name];
+    const nonce = typeof existing === 'string' && NONCE.test(existing)
+      ? existing : randomBytes(32).toString('hex');
     const url = await client.authorize(handle, {
       signal: ac.signal,
       scope: ATPROTO_SCOPE,
-      ...(callLoginState(req.query.call) ? { state: callLoginState(req.query.call) } : {}),
+      state: `web:${Date.now() + WEB_FLOW_TTL_MS}:${nonce}:${callLoginState(req.query.call) ?? ''}`,
     });
 
+    res.cookie(name, nonce, {
+      httpOnly: true, secure,
+      sameSite: 'lax', path: '/', maxAge: WEB_FLOW_TTL_MS,
+    });
+    res.set('Cache-Control', 'no-store');
     res.redirect(url.toString());
   } catch (err) {
     next(err);
@@ -167,6 +200,8 @@ router.get('/callback', async (req, res, next) => {
     // The `state` in the URL is the SDK's own value. Ours is the appState the
     // SDK stored under it, read here because callback() only returns it after
     // the code has been exchanged.
+    // The browser check and SDK must agree on exactly one state.
+    if (params.getAll('state').length > 1) return res.sendStatus(400);
     const appState = oauthStateStore.get(params.get('state'))?.appState;
     const mcpPending = beginMcpCallback(appState);
     if (mcpPending) {
@@ -187,8 +222,12 @@ router.get('/callback', async (req, res, next) => {
       return redirectMcpClient(res, redirectUrl);
     }
 
+    // callback() consumes SDK state. Leave it intact for the originating
+    // browser when another browser attempts to finish this sign-in.
+    if (!matchesWebFlow(appState, req.cookies?.[webFlowCookie().name])) {
+      return res.status(403).type('text').send('Sign-in could not be completed. Please start again in the same browser.');
+    }
     const client = await getClient();
-
     const result = await client.callback(params);
     const session = result.session;
 
@@ -210,7 +249,8 @@ router.get('/callback', async (req, res, next) => {
     const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
     // Application state is returned by the verified OAuth callback. Only this
     // fixed route/UUID shape is allowed; never accept an arbitrary redirect URL.
-    res.redirect(clientUrl.replace(/\/$/, '') + callLoginReturn(result.state));
+    const returnState = result.state.split(':').slice(3).join(':');
+    res.redirect(clientUrl.replace(/\/$/, '') + callLoginReturn(returnState));
   } catch (err) {
     next(err);
   }
@@ -219,7 +259,7 @@ router.get('/callback', async (req, res, next) => {
 // Resolve the handle for a DID via the PLC directory, falling back to the DID.
 async function resolveHandle(did) {
   try {
-    const plcRes = await fetch(`https://plc.directory/${encodeURIComponent(did)}`);
+    const plcRes = await fetchOAuth(`https://plc.directory/${encodeURIComponent(did)}`);
     if (plcRes.ok) {
       const plcDoc = await plcRes.json();
       const aka = plcDoc.alsoKnownAs?.find(a => a.startsWith('at://'));
@@ -249,6 +289,10 @@ router.get('/session', (req, res) => {
 // POST /api/auth/logout
 router.post('/logout', (req, res) => {
   const sessionId = req.cookies?.avails_session;
+  // Older clients omit this header. Never clear a newly switched account
+  // when a tab specifies which identity it is signing out.
+  const expected = req.get('X-Avails-Account');
+  if (expected && getSession(sessionId)?.did !== expected) return res.sendStatus(409);
   if (sessionId) {
     deleteSession(sessionId);
   }

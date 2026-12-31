@@ -54,7 +54,9 @@ export async function extractAuthContext(req) {
       console.warn(`MCP auth: no client registered for ${clientId} (token is valid) — registration lost?`);
       return null;
     }
-    if (mcpClient.did !== claims.sub) {
+    // Existing grants have no generation until the first disconnect.
+    const stillLinked = () => mcpClient.did === claims.sub && mcpClient.generation === claims.generation;
+    if (!stillLinked()) {
       console.warn(
         `MCP auth: client ${clientId} is bound to ${mcpClient.did === null ? 'no DID' : mcpClient.did}` +
         `, token claims ${claims.sub} — DID binding lost or mismatched`
@@ -79,6 +81,7 @@ export async function extractAuthContext(req) {
       console.warn('Failed to restore OAuth session for', claims.sub, ':', err.message);
     }
 
+    if (!stillLinked()) return null; // disconnect during restore
     return {
       did: claims.sub,
       handle: claims.handle,

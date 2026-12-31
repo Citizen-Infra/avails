@@ -5,6 +5,7 @@ import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import assistantRoutes from './routes/assistants.js';
 import authRoutes, { getClient, oauthSessionStore } from './routes/auth.js';
 import pollRoutes from './routes/polls.js';
 import responseRoutes from './routes/responses.js';
@@ -109,6 +110,7 @@ const mcpLimiter = rateLimit({
 // Auth routes (login, callback, session, logout, client-metadata, jwks)
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth', authRoutes);
+app.use('/api/auth/assistants', assistantRoutes);
 
 // Poll CRUD + community listing
 app.post('/api/polls', pollCreateLimiter);
