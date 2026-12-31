@@ -57,8 +57,12 @@ function createLock() {
 
 const requestLock = createLock();
 
-// Build the OAuth client once at module load (lazy init on first request)
+// Report actual initialization without constructing a client or restoring a session.
 let _client = null;
+export function oauthClientReady() {
+  return _client !== null;
+}
+
 export async function getClient() {
   if (_client) return _client;
 

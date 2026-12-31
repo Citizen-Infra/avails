@@ -1,4 +1,5 @@
-import { readFile, writeFile, mkdir, rename } from 'fs/promises';
+import { readFile, writeFile, mkdir, rename, open, unlink } from 'fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'path';
 
 const DATA_DIR = process.env.DATA_DIR || './data';
@@ -15,12 +16,42 @@ export function markDirty(name) {
   if (store) store.dirty = true;
 }
 
+// Never flush or modify live sessions for a diagnostic. An empty volume is
+// valid on first boot, but a real snapshot failure needs a successful save.
+export async function sessionStorageReady() {
+  for (const name of ['app-sessions', 'oauth-sessions']) {
+    const store = stores.get(name);
+    if (!(store?.map instanceof Map) || store.snapshotFailed) return false;
+  }
+  const file = path.join(DATA_DIR, '.readiness-' + randomUUID());
+  const handle = await open(file, 'wx', 0o600);
+  try {
+    await handle.writeFile('ok');
+    return await readFile(file, 'utf8') === 'ok';
+  } finally {
+    try {
+      await handle.close();
+    } finally {
+      await unlink(file);
+    }
+  }
+}
+
 // Serialize one store to its JSON file. Shared by the periodic flush and by
 // saveStoreNow, so both write the same shape.
-function writeStore(name, store) {
+async function writeStore(name, store) {
   // A background flush or another client's renewal must never overwrite
   // an acknowledged disconnect with an older snapshot of the whole map.
-  if (name !== 'mcp-clients') return writeSnapshot(name, store);
+  if (name !== 'mcp-clients') {
+    try {
+      await writeSnapshot(name, store);
+      store.snapshotFailed = false;
+    } catch (error) {
+      store.snapshotFailed = true;
+      throw error;
+    }
+    return;
+  }
   const write = (store.pending ?? Promise.resolve()).then(() => writeSnapshot(name, store));
   store.pending = write.catch(() => {});
   return write;
@@ -95,6 +126,7 @@ async function loadAll() {
       console.log(`Restored ${store.map.size} entries from ${name}.json`);
     } catch (err) {
       if (err.code !== 'ENOENT') {
+        store.snapshotFailed = true;
         console.error(`Failed to load ${name}:`, err.message);
       }
     }
