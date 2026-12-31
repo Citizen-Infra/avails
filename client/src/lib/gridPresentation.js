@@ -17,3 +17,22 @@ export function slotLayerCount(count, { selected = false, saved = false, editabl
 export function dateCapacity(width, rootSize = 16) {
   return Math.max(1, Math.min(7, Math.floor((width - 4 * rootSize) / (6 * rootSize))))
 }
+
+// Use the same participant lens in both dated heatmaps.
+export function visibleResponses(responses, focusedName) {
+  if (!focusedName) return responses
+  const match = responses.find(response => response.name === focusedName)
+  return match ? [match] : []
+}
+
+// Grid times are already in the intended zone. A fixed UTC anchor lets Intl
+// apply the browser's clock convention without shifting the wall time again.
+export const usesDayPeriod = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12
+const clock = new Intl.DateTimeFormat(undefined, {
+  timeZone: 'UTC', hour: usesDayPeriod ? 'numeric' : '2-digit', minute: '2-digit',
+})
+
+export function gridTime(time) {
+  const [hour, minute] = time.split(':').map(Number)
+  return clock.format(Date.UTC(2000, 0, 1, hour, minute))
+}

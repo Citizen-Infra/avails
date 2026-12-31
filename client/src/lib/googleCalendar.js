@@ -28,8 +28,7 @@ export const GOOGLE_SCOPES = { READONLY: SCOPES_READONLY, EVENTS: SCOPES_EVENTS 
 
 /**
  * Fetch events from Google Calendar using the Events list API.
- * Returns a Set of busy slot keys matching the grid format ("YYYY-MM-DDThh:mm")
- * and an array of event objects with { summary, start, end } for display.
+ * Return only timed intervals and labels for the local grid overlay.
  */
 export async function fetchBusyTimes(accessToken, dates, timezone) {
   const sortedDates = [...dates].sort();
@@ -82,36 +81,12 @@ export async function fetchBusyTimes(accessToken, dates, timezone) {
     }
   }
 
-  const busySlots = new Set();
-  // Map slot key → event name (for showing on grid)
-  const slotEvents = {};
-
-  for (const event of allEvents) {
-    const startStr = event.start?.dateTime;
-    const endStr = event.end?.dateTime;
-    if (!startStr || !endStr) continue;
-    if (event.status === 'cancelled') continue;
-
-    const summary = event.summary || 'Busy';
-    const start = new Date(startStr);
-    const end = new Date(endStr);
-    let current = new Date(start);
-
-    while (current < end) {
-      const year = current.getFullYear();
-      const month = String(current.getMonth() + 1).padStart(2, '0');
-      const day = String(current.getDate()).padStart(2, '0');
-      const hours = String(current.getHours()).padStart(2, '0');
-      const mins = String(current.getMinutes()).padStart(2, '0');
-      const key = `${year}-${month}-${day}T${hours}:${mins}`;
-      busySlots.add(key);
-      // Store event name per slot (first event wins if overlap)
-      if (!slotEvents[key]) slotEvents[key] = summary;
-      current = new Date(current.getTime() + 30 * 60 * 1000);
-    }
-  }
-
-  return { busySlots, slotEvents };
+  return allEvents.flatMap(event => {
+    const start = Date.parse(event.start?.dateTime);
+    const end = Date.parse(event.end?.dateTime);
+    if (!(start < end)) return [];
+    return [{ start, end, title: event.summary || 'Busy' }];
+  });
 }
 
 /**
