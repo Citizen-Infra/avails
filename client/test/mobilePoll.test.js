@@ -583,6 +583,9 @@ for (const width of [320, 1280]) {
     const { page } = await openPoll(t, width, '/', { myPolls })
     await page.getByText('Community planning 0').waitFor()
     const cards = page.locator('a').filter({ hasText: 'Community planning' })
+    assert.equal(await cards.count(), 5)
+    await button(page, 'Completed (1)').click()
+    assert.equal(await button(page, 'Next').count(), 0)
     const labels = ['No responses yet', '1 response', '8 responses', '12 responses', 'Count unavailable', 'Scheduled']
     for (const [i, label] of labels.entries()) {
       assert.ok((await cards.nth(i).innerText()).includes(label), label)
@@ -674,5 +677,79 @@ for (const width of [390, 1280]) {
     await cell(page, 3).click()
     await button(page, 'Save changes').click()
     await notice.getByText('Changes saved.', { exact: true }).waitFor()
+  })
+}
+
+test('saved response actions have separate touch targets and confirm deletion', async t => {
+  const { page } = await openPoll(t, 320, path, { guest: true })
+  await cell(page).tap()
+  await submitGuest(page, 320)
+  const edit = await button(page, 'Edit').boundingBox()
+  const remove = await button(page, 'Delete').boundingBox()
+  for (const box of [edit, remove]) assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box))
+  assert.ok(remove.x - edit.x - edit.width >= 12)
+  await button(page, 'Delete').tap()
+  await page.getByRole('dialog', { name: 'Delete your availability?' }).waitFor()
+  await button(page, 'Cancel').tap()
+  await button(page, 'Edit').tap()
+  await button(page, 'Save changes').waitFor()
+})
+
+test('calendar renders each date once with aligned weekdays and large month controls', async t => {
+  const { page } = await openPoll(t, 320, '/')
+  await page.setViewportSize({ width: 1280, height: 850 })
+  await page.locator('.rdp-month').nth(1).waitFor()
+  const days = await page.locator('button[data-day]').evaluateAll(nodes => nodes.map(node => node.dataset.day))
+  assert.equal(days.length, new Set(days).size)
+  assert.equal(days.length, 61) // April and May 2032
+  await page.setViewportSize({ width: 320, height: 850 })
+  await page.locator('.rdp-month').nth(1).waitFor({ state: 'detached' })
+  const weekday = await page.locator('.rdp-weekday').nth(4).boundingBox()
+  const first = await page.locator('button[data-day]').first().boundingBox()
+  assert.ok(Math.abs(weekday.x + weekday.width / 2 - first.x - first.width / 2) < 2)
+  for (const direction of ['next', 'previous']) {
+    const arrow = page.locator('.rdp-button_' + direction)
+    const box = await arrow.boundingBox()
+    assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box))
+    await arrow.tap()
+  }
+  assert.equal(await page.locator('button[data-day]').count(), 30)
+})
+
+for (const width of [320, 1280]) {
+  test('dashboard folds completed polls, pages by five and jumps to title at ' + width, async t => {
+    const myPolls = Array.from({ length: 21 }, (_, i) => ({
+      title: i < 10 ? 'Active poll ' + i : 'Past poll ' + i, dates,
+      uri: 'at://test/p/' + i, did: session.did, rkey: String(i),
+      finalTime: i < 10 ? null : '2032-04-01T09:00',
+    }))
+    const { page } = await openPoll(t, width, '/', { myPolls })
+    await page.getByText('Active poll 0', { exact: true }).waitFor()
+    assert.equal(await page.locator('a[href="/standing"]').count(), 1)
+    const past = page.getByRole('link', { name: /Past poll/ })
+    assert.equal(await past.count(), 0)
+    const toggle = button(page, 'Completed (11)')
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+    await toggle.press('Enter')
+    assert.equal(await past.count(), 5)
+    assert.ok(await button(page, 'Previous').isDisabled())
+    await button(page, 'Next').click()
+    await page.getByText('Page 2 of 3').waitFor()
+    assert.match(await past.first().innerText(), /Past poll 15/)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+    await button(page, 'Next').click()
+    assert.equal(await past.count(), 1)
+    assert.ok(await button(page, 'Next').isDisabled())
+    await button(page, 'Previous').click()
+    assert.equal(await past.count(), 5)
+    await toggle.click()
+    assert.equal(await past.count(), 0)
+    const jump = page.getByRole('link', { name: 'Create poll', exact: true })
+    await jump.focus()
+    await page.keyboard.press('Enter')
+    const title = page.locator('#title')
+    assert.ok(await title.evaluate(el => document.activeElement === el))
+    const box = await title.boundingBox()
+    assert.ok(box.y >= 0 && box.y + box.height < 850)
   })
 }

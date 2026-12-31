@@ -108,7 +108,7 @@ export default function PollCreator() {
             value={title}
             onChange={e => setTitle(e.target.value)}
             required
-            className="border-input bg-card text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
+            className="scroll-mt-40 border-input bg-card text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
           />
         </div>
 

@@ -114,15 +114,27 @@ router.get('/my', requireAuth, async (req, res, next) => {
     const did = req.userDid;
     const pds = await resolvePds(did);
 
-    // Fetch all poll records from the user's PDS
-    const listUrl = `${pds}/xrpc/com.atproto.repo.listRecords?repo=${encodeURIComponent(did)}&collection=${encodeURIComponent(POLL_COLLECTION)}&limit=100`;
-    const listRes = await fetchWithTimeout(listUrl);
-    if (!listRes.ok) {
-      return res.status(listRes.status).json({ error: 'Failed to fetch polls' });
+    // Active and scheduled records can appear on any page. Use one time
+    // budget for the whole history and never present a partial total.
+    const signal = AbortSignal.timeout(10000);
+    const records = new Map();
+    const cursors = new Set();
+    const url = new URL(`${pds}/xrpc/com.atproto.repo.listRecords`);
+    url.search = new URLSearchParams({ repo: did, collection: POLL_COLLECTION, limit: '100' });
+    while (true) {
+      const listRes = await fetch(url.href, { signal });
+      if (!listRes.ok) return res.status(listRes.status).json({ error: 'Failed to fetch polls' });
+      const { records: page, cursor } = await listRes.json();
+      if (!Array.isArray(page) || (cursor && (typeof cursor !== 'string' || cursors.has(cursor)))) {
+        return res.status(502).json({ error: 'Incomplete poll history' });
+      }
+      for (const record of page) records.set(record.uri, record);
+      if (!cursor) break;
+      cursors.add(cursor);
+      url.searchParams.set('cursor', cursor);
     }
-    const data = await listRes.json();
 
-    const polls = (data.records || [])
+    const polls = [...records.values()]
       .map((r) => ({
         ...publicRecord(r.value),
         uri: r.uri,

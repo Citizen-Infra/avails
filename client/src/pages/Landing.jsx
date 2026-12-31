@@ -3,6 +3,8 @@ import { pollPath } from '@/lib/pollPath'
 import AuthButton from '@/components/AuthButton'
 import Logo from '@/components/Logo'
 import PollCreator from '@/components/PollCreator'
+import { ChevronRight } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { useEffect, useState } from 'react'
 import { getSession, getMyPolls } from '@/lib/api'
@@ -73,11 +75,49 @@ function PollCard({ poll }) {
   )
 }
 
+const PAGE_SIZE = 5
+
+function CompletedPolls({ polls }) {
+  const [expanded, setExpanded] = useState(false)
+  const [page, setPage] = useState(0)
+  const pages = Math.ceil(polls.length / PAGE_SIZE)
+  const start = page * PAGE_SIZE
+
+  return (
+    <div className="border-t border-border">
+      <button
+        className="flex min-h-11 w-full items-center gap-2 py-2 text-base font-medium text-primary hover:underline"
+        aria-expanded={expanded}
+        aria-controls="completed-polls"
+        onClick={() => setExpanded(!expanded)}
+      >
+        <ChevronRight aria-hidden="true" className={`size-4 ${expanded ? 'rotate-90' : ''}`} />
+        Completed ({polls.length})
+      </button>
+      <div id="completed-polls" hidden={!expanded}>
+        {expanded && (
+          <div className="space-y-2">
+            {pages > 1 && (
+              <nav aria-label="Completed polls" className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <Button variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
+                <span aria-live="polite" aria-atomic="true">Page {page + 1} of {pages}</span>
+                <Button variant="outline" disabled={page === pages - 1} onClick={() => setPage(page + 1)}>Next</Button>
+              </nav>
+            )}
+            {polls.slice(start, start + PAGE_SIZE).map(poll => <PollCard key={poll.uri} poll={poll} />)}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export default function Landing() {
   const location = useLocation()
   const [session, setSession] = useState(null)
   const [loading, setLoading] = useState(true)
   const [polls, setPolls] = useState([])
+  const [pollsFailed, setPollsFailed] = useState(false)
   const [pollsLoading, setPollsLoading] = useState(false)
 
   useEffect(() => {
@@ -88,7 +128,7 @@ export default function Landing() {
           setPollsLoading(true)
           getMyPolls()
             .then((data) => setPolls(data.polls || []))
-            .catch(() => setPolls([]))
+            .catch(() => setPollsFailed(true))
             .finally(() => setPollsLoading(false))
         }
       })
@@ -106,14 +146,6 @@ export default function Landing() {
             <span className="text-xl font-bold tracking-tight text-foreground">Avails</span>
           </a>
           <div className="flex items-center gap-3 sm:gap-6 min-w-0">
-            {/* "Standing availability", not "Availability": the page's own h1
-                says the former, and so does the link to it further down this
-                page. Everything here is availability, so the bare noun named
-                the destination with the one word that told you nothing about
-                it. nowrap because two words must not wrap in a 64px header. */}
-            {session?.did && (
-              <a href="/standing" className="hidden sm:block whitespace-nowrap text-base text-foreground-secondary hover:text-foreground transition-colors">Standing availability</a>
-            )}
             <a href="/about" className="hidden sm:block text-base text-foreground-secondary hover:text-foreground transition-colors">About</a>
             <AuthButton />
           </div>
@@ -133,9 +165,14 @@ export default function Landing() {
           <div className="py-10 space-y-12">
             {/* My Polls */}
             <div>
-              <div className="flex items-center justify-between gap-3 mb-4">
-                <h2 className="text-xl font-semibold text-foreground tracking-tight">My polls</h2>
-                <a href="/standing" className="text-sm font-medium text-primary hover:text-primary-hover transition-colors">
+              <div className="mb-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-xl font-semibold text-foreground tracking-tight">My polls</h2>
+                  <Button asChild className="bg-primary text-primary-foreground hover:bg-primary-hover">
+                    <a href="#title">Create poll</a>
+                  </Button>
+                </div>
+                <a href="/standing" className="inline-flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
                   Set standing availability →
                 </a>
               </div>
@@ -144,6 +181,8 @@ export default function Landing() {
                   <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
                   Loading…
                 </div>
+              ) : pollsFailed ? (
+                <p role="alert">Couldn’t load your polls. Refresh the page to try again.</p>
               ) : polls.length === 0 ? (
                 <p className="text-base text-muted-foreground">No polls yet — create your first one below.</p>
               ) : (() => {
@@ -159,14 +198,7 @@ export default function Landing() {
                         </div>
                       </div>
                     )}
-                    {completed.length > 0 && (
-                      <div>
-                        <p className="text-sm font-medium text-primary uppercase tracking-wide mb-2">Completed</p>
-                        <div className="space-y-2">
-                          {completed.map((p) => <PollCard key={p.uri} poll={p} />)}
-                        </div>
-                      </div>
-                    )}
+                    {completed.length > 0 && <CompletedPolls polls={completed} />}
                   </div>
                 )
               })()}
@@ -184,13 +216,12 @@ export default function Landing() {
         ) : (
           <div className="py-24 max-w-2xl">
             <div className="space-y-6">
-              <h1 className="leading-[1.1] font-bold text-foreground tracking-tight">
+              <h1 className="text-balance leading-[1.1] font-bold text-foreground tracking-tight">
                 Find a time your whole group can actually meet
               </h1>
 
-              <p className="text-lg sm:text-xl text-foreground-secondary leading-relaxed max-w-lg">
-                Sign in with Bluesky to create a free scheduling poll. Share the link
-                and pick the time that works for the most people.
+              <p className="text-lg sm:text-xl text-foreground-secondary leading-relaxed max-w-lg text-pretty">
+                Sign in with Bluesky to create a free scheduling poll.
                 Anyone with the link can respond without an account.
               </p>
 

@@ -51,12 +51,14 @@ mock.module('../src/lib/serviceSession.js', { namedExports: {
   servicePutRecord: async (_, id, record) => { writes.push(record); responses.get(id).value = record; },
   serviceDeleteRecord: async (_, id) => responses.delete(id),
 } });
+let history;
 const http = globalThis.fetch;
 globalThis.fetch = async url => {
   const u = new URL(url);
   if (u.hostname === 'plc.directory') return Response.json({ service: [{ id: '#atproto_pds', serviceEndpoint: 'https://creator.test' }] });
   if (u.pathname.endsWith('getRecord')) return Response.json({ value: poll, uri: pollUri, cid: 'before' });
   if (u.pathname.endsWith('listRecords') && u.searchParams.get('collection') === 'chat.avails.scheduling.poll') {
+    if (history) return history(u.searchParams.get('cursor'));
     return Response.json({ records: [{ uri: pollUri, value: { ...poll, responseCount: 99, notifyEmail: owner } }] });
   }
   if (u.pathname.endsWith('listRecords')) return Response.json({ records: u.hostname === 'service.test' ? [...responses.values()] : [] });
@@ -246,4 +248,37 @@ test('My polls returns only aggregate participation as responses change', async 
   await request('DELETE', base + '/responses/r1');
   await check(0);
   await request('DELETE', base);
+});
+
+test('My polls follows opaque cursors past 100, deduplicates and counts older active polls', async t => {
+  const request = await fixture(t);
+  t.after(() => { history = undefined; });
+  const records = Array.from({ length: 101 }, (_, i) => ({
+    uri: pollUri + i, value: { title: 'Poll ' + i, createdAt: new Date(i * 1000).toISOString(),
+      notifyEmail: owner, finalTime: i === 0 ? null : final.finalTime },
+  }));
+  const seen = [];
+  history = cursor => {
+    seen.push(cursor);
+    return Response.json(cursor ? { records: records.slice(0, 2) }
+      : { records: records.slice(1), cursor: 'next+/=&' });
+  };
+  const { polls } = await request('GET', '/api/polls/my');
+  assert.deepEqual(seen, [null, 'next+/=&']);
+  assert.equal(polls.length, 101);
+  assert.equal(polls[0].title, 'Poll 100');
+  assert.equal(polls.at(-1).responseCount, 0);
+  assert.doesNotMatch(JSON.stringify(polls), /@example/);
+});
+
+test('My polls rejects a repeated cursor instead of showing partial history', async t => {
+  const request = await fixture(t);
+  t.after(() => { history = undefined; });
+  let reads = 0;
+  history = () => {
+    reads++;
+    return Response.json({ records: [], cursor: 'same' });
+  };
+  await assert.rejects(request('GET', '/api/polls/my'), /GET .* 502/);
+  assert.equal(reads, 2);
 });

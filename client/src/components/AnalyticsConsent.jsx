@@ -33,7 +33,7 @@ export default function AnalyticsConsent() {
       {expanded ? (
         <div id="analytics-choices" className="mx-auto max-w-5xl space-y-4">
           <h2 id="analytics-heading" className="text-lg font-semibold">Optional usage analytics</h2>
-          <p className="max-w-2xl text-base leading-relaxed text-foreground-secondary">
+          <p className="max-w-[55ch] text-pretty text-base leading-relaxed text-foreground-secondary">
             With your permission, PostHog measures visits, poll creation, responses and finalized meetings. We don’t send poll details, availability, names, emails or account identifiers. You can change your choice here anytime. <Link to="/privacy" className="text-primary underline underline-offset-4">Privacy details</Link>
           </p>
           <div className="flex flex-wrap gap-3">
