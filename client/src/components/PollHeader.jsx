@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -11,6 +11,13 @@ import { descriptionLinks } from '@/lib/descriptionLinks'
 
 export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onDeleteClick, onScheduleClick, onUnscheduleClick, schedulingMode, submitted, responseRkey, onEditResponse, onDeleteResponse, showCalendarConnect, onConnectGoogleCalendar, connectingCalendar }) {
   const [copied, setCopied] = useState(false)
+
+  const scheduleButton = useRef(null)
+  const wasScheduling = useRef(false)
+  useEffect(() => {
+    if (wasScheduling.current && !schedulingMode) scheduleButton.current?.focus()
+    wasScheduling.current = schedulingMode
+  }, [schedulingMode])
 
   function copyLink() {
     navigator.clipboard.writeText(shareUrl).then(() => {
@@ -63,7 +70,7 @@ export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onD
       {/* Actions row */}
       <div className="flex items-center gap-2 flex-wrap">
         {isCreator && isOpen && onScheduleClick && !schedulingMode && (
-          <Button onClick={onScheduleClick} className="bg-primary text-primary-foreground hover:bg-primary-hover">
+          <Button ref={scheduleButton} onClick={onScheduleClick} className="bg-primary text-primary-foreground hover:bg-primary-hover">
             Schedule meeting
           </Button>
         )}
@@ -113,7 +120,7 @@ export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onD
               </svg>
               Saved
             </span>
-            {isOpen && responseRkey && (
+            {isOpen && !schedulingMode && responseRkey && (
               <>
                 <span className="text-input select-none" aria-hidden="true">·</span>
                 <button onClick={onEditResponse} className="text-sm text-foreground-secondary hover:text-foreground transition-colors">

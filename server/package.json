@@ -20,7 +20,9 @@
     "express": "^4.22.3",
     "express-rate-limit": "^8.7.1",
     "ical-generator": "^8.0.0",
+    "ipaddr.js": "^2.3.0",
     "luxon": "^3.7.2",
-    "resend": "^6.9.2"
+    "resend": "^6.9.2",
+    "undici": "^7.30.3"
   }
 }

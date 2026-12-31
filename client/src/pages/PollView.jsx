@@ -103,6 +103,7 @@ function Poll({ did, rkey }) {
 
   const [focusedName, setFocusedName] = useState(null)
   const [hoverSlot, setHoverSlot] = useState(null)
+  const [datePage, setDatePage] = useState(0)
   const [schedulingMode, setSchedulingMode] = useState(false)
   const [schedulingSlots, setSchedulingSlots] = useState([])
   const [schedulingLoading, setSchedulingLoading] = useState(false)
@@ -135,8 +136,7 @@ function Poll({ did, rkey }) {
     getCommunities().then(setCommunities).catch(() => setCommunities([]))
   }, [])
 
-  const [busySlots, setBusySlots] = useState(new Set())
-  const [slotEvents, setSlotEvents] = useState({})
+  const [calendarEvents, setCalendarEvents] = useState([])
   const [calendarConnected, setCalendarConnected] = useState(false)
   const [connectingCalendar, setConnectingCalendar] = useState(false)
 
@@ -155,9 +155,8 @@ function Poll({ did, rkey }) {
       const scope = forEvent ? GOOGLE_SCOPES.EVENTS : GOOGLE_SCOPES.READONLY
       const token = await requestGoogleAccess(scope)
       setGoogleToken(token)
-      const result = await fetchBusyTimes(token, poll?.dates || [], poll?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone)
-      setBusySlots(result.busySlots)
-      setSlotEvents(result.slotEvents)
+      const result = await fetchBusyTimes(token, converted.dates, getViewerTimezone())
+      setCalendarEvents(result)
       setCalendarConnected(true)
       // Fetch writable calendars for the picker
       try {
@@ -639,15 +638,17 @@ function Poll({ did, rkey }) {
   // Hide others' responses from the grid until the viewer submits their own,
   // if the creator opted in. Applies only while poll is open and viewer hasn't submitted.
   const hideOthers = poll.hideResponsesUntilSubmit && isOpen && !submitted && !isCreator
+  const showResponseControls = isOpen && !schedulingMode && !submitted
   const gridResponses = hideOthers ? [] : viewerResponses
 
   const gridProps = {
+    page: datePage,
+    setPage: setDatePage,
     dates: converted.dates,
     timeRange: converted.timeRange,
     slotMinutes: poll.slotMinutes || poll.slotDuration || 30,
     responses: gridResponses,
-    busySlots,
-    slotEvents,
+    calendarEvents,
     focusedName,
     scheduledSlots,
   }
@@ -674,14 +675,18 @@ function Poll({ did, rkey }) {
           isCreator={isCreator}
           onEditClick={() => setShowEditPoll(true)}
           onDeleteClick={() => setShowDeletePoll(true)}
-          onScheduleClick={() => setSchedulingMode(true)}
+          onScheduleClick={() => {
+            setHoverSlot(null)
+            setSchedulingError(null)
+            setSchedulingMode(true)
+          }}
           onUnscheduleClick={!isOpen ? handleUnschedule : undefined}
           schedulingMode={schedulingMode}
           submitted={submitted}
           responseRkey={responseRkey}
           onEditResponse={handleStartEdit}
           onDeleteResponse={handleDeleteResponse}
-          showCalendarConnect={isOpen && !submitted && !calendarConnected && isGoogleConfigured()}
+          showCalendarConnect={showResponseControls && !calendarConnected && isGoogleConfigured()}
           onConnectGoogleCalendar={() => connectGoogleCalendar()}
           connectingCalendar={connectingCalendar}
         />
@@ -899,11 +904,11 @@ function Poll({ did, rkey }) {
         )}
 
         {(!poll.finalTime || showBreakdown) && (
-        <div className={`grid grid-cols-1 lg:grid-cols-[1fr_14rem] gap-6${poll.finalTime ? ' opacity-80' : ''}`}>
+        <div className={`grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_13rem] gap-6${poll.finalTime ? ' opacity-80' : ''}`}>
           {/* Main grid area */}
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             {/* Info bar — identity, coaching, calendar */}
-            {isOpen && !submitted && (
+            {showResponseControls && (
               <div className="space-y-2">
                 {/* Identity line */}
                 {session?.did && (
@@ -937,10 +942,14 @@ function Poll({ did, rkey }) {
 
             {schedulingMode ? (
               <SchedulingGrid
+                page={datePage}
+                setPage={setDatePage}
                 dates={gridProps.dates}
                 timeRange={gridProps.timeRange}
                 slotMinutes={gridProps.slotMinutes}
                 responses={viewerResponses}
+                calendarEvents={calendarEvents}
+                focusedName={focusedName}
                 onSelect={setSchedulingSlots}
                 onCancel={() => { setSchedulingMode(false); setSchedulingSlots([]) }}
                 onConfirm={handleScheduleConfirm}
@@ -973,7 +982,7 @@ function Poll({ did, rkey }) {
           {/* Sidebar */}
           <aside className="space-y-4">
             {/* Save card — desktop only (mobile gets sticky bar below) */}
-            {isOpen && !submitted && mySlots.size > 0 && (
+            {showResponseControls && mySlots.size > 0 && (
               <div className="hidden lg:block rounded-sm bg-primary p-4 text-primary-foreground space-y-3">
                 <p className="text-sm font-medium">{mySlots.size} slot{mySlots.size !== 1 ? 's' : ''} selected</p>
                 <Button
@@ -997,7 +1006,7 @@ function Poll({ did, rkey }) {
             )}
 
             <ResponsePanel
-              responses={hideOthers ? [] : viewerResponses}
+              responses={gridResponses}
               focusedName={focusedName}
               onFocus={setFocusedName}
               hoverSlot={hoverSlot}
@@ -1047,7 +1056,7 @@ function Poll({ did, rkey }) {
       />
 
       {/* Mobile sticky save bar */}
-      {isOpen && !submitted && mySlots.size > 0 && (
+      {showResponseControls && mySlots.size > 0 && (
         <div className="avails-save-bar fixed bottom-0 left-0 right-0 z-50 lg:hidden bg-primary px-4 py-3" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm font-medium text-primary-foreground">

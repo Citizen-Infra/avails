@@ -132,11 +132,16 @@ test('standalone favicon reuses the existing sixteen-cell mark and pinned field 
 
 test('calendar titles have focus/accessible recovery and a readout outside the painting surface', () => {
   const grid = read('src/components/AvailGrid.jsx')
-  assert.match(grid, /Busy on your calendar\$\{slotEvents\[key\]/)
-  assert.match(grid, /busy on your calendar\$\{eventName/)
-  assert.match(grid, /<details/)
-  assert.match(grid, /<summary[^>]*>Calendar conflicts/)
-  assert.match(grid, /\{' — '\}\{entry.title\}/)
+  const details = read('src/components/CalendarConflicts.jsx')
+  for (const source of [grid, read('src/components/SchedulingGrid.jsx')]) {
+    assert.match(source, /busy on your calendar: \$\{conflict\.titles\}/)
+    assert.match(source, /<CalendarConflicts entries=\{conflicts.entries\}/)
+    assert.match(source, /<CalendarTags conflict=\{conflict\}/)
+  }
+  assert.match(grid, /Busy on your calendar: \$\{titles\}/)
+  assert.match(details, /<details/)
+  assert.match(details, /<summary[^>]*>\s*Calendar conflicts/)
+  assert.match(details, /\{' — '\}\{entry.title\}/)
   assert.match(grid, /max-w-\[min\(24rem/)
   assert.match(grid, /TooltipContent[^\n]+pointer-events-none/)
 })

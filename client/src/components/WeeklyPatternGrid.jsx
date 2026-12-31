@@ -1,4 +1,5 @@
-import { Fragment, useState, useRef, useCallback, useMemo, useEffect } from 'react'
+import { gridTime, usesDayPeriod } from '@/lib/gridPresentation'
+import { Fragment, useState, useRef, useMemo, useEffect } from 'react'
 import { cn } from '@/lib/utils'
 import { useGridDates } from '@/lib/useGridDates'
 import '../styles/avail-grid.css'
@@ -9,17 +10,8 @@ import '../styles/avail-grid.css'
  * paint specific calendar dates. Emits pattern.weekly = [{ day, startTime, endTime }]
  * (day: 0=Sun..6=Sat, matching JS Date#getDay() and the server's validator).
  *
- * Interaction model mirrors SchedulingGrid.jsx exactly: pointer drag is
- * constrained to a single column (one day) at a time, plus roving-tabIndex
- * keyboard navigation with Shift+Up/Down block-extension from an anchor.
- * Do NOT graft AvailGrid's multi-column rectangle drag here — a single day's
- * column is the natural unit for a weekly pattern.
- *
- * One deliberate deviation from SchedulingGrid: this grid must hold several
- * non-contiguous windows per day (SchedulingGrid only ever holds one active
- * block), so committing a drag/keypress TOGGLES the pending cells into the
- * existing selection (add or remove, based on the anchor cell's prior state)
- * instead of replacing the whole selection outright.
+ * Drag a rectangle across visible days. The first cell determines whether
+ * the entire rectangle is added or cleared. Keyboard extension stays vertical.
  */
 
 const SLOT_MINUTES = 30
@@ -110,73 +102,97 @@ export default function WeeklyPatternGrid({ value, onChange }) {
 
   const selected = useMemo(() => windowsToSlots(value, times), [value, times])
 
-  // Drag state — refs for the pointer path, mirroring SchedulingGrid exactly.
-  const downCell = useRef(null) // { row, col } | null
-  const curCell = useRef(null)
-  const downCellWasSelected = useRef(false)
+  const drag = useRef(null)
+  const scrollRef = useRef(null)
   const [dragState, setDragState] = useState(null) // { pending: Set<string>, removing: boolean } | null
   const [focusCell, setFocusCell] = useState({ row: 0, col: 0 }) // roving tabindex
-  const kbAnchor = useRef(null) // { row, col, wasSelected } — keyboard block-extension anchor
+  const kbAnchor = useRef(null)
 
-  const computePendingKeys = useCallback(
-    (down, cur) => {
-      // Constrain to same column (single day), same as SchedulingGrid.
-      const col = down.col
-      const day = days[col]
-      const minRow = Math.min(down.row, cur.row)
-      const maxRow = Math.max(down.row, cur.row)
-      const keys = new Set()
-      for (let r = minRow; r <= maxRow; r++) {
-        if (r < times.length) keys.add(`${day}T${times[r]}`)
+  // A column can refer to a different weekday after pagination or resize.
+  useEffect(() => {
+    kbAnchor.current = null
+    if (drag.current && drag.current.days !== days) {
+      drag.current = null
+      setDragState(null)
+    }
+  }, [days])
+
+  function rectangle(start, end) {
+    const keys = new Set()
+    for (let row = Math.min(start.row, end.row); row <= Math.max(start.row, end.row); row++) {
+      for (let col = Math.min(start.col, end.col); col <= Math.max(start.col, end.col); col++) {
+        keys.add(`${days[col]}T${times[row]}`)
       }
-      return keys
-    },
-    [days, times]
-  )
+    }
+    return keys
+  }
 
-  const handlePointerDown = useCallback(
-    (e, row, col) => {
-      e.preventDefault()
-      setFocusCell({ row, col })
-      const key = `${days[col]}T${times[row]}`
-      const wasSelected = selected.has(key)
-      downCell.current = { row, col }
-      curCell.current = { row, col }
-      downCellWasSelected.current = wasSelected
-      setDragState({ pending: new Set([key]), removing: wasSelected })
-    },
-    [days, times, selected]
-  )
+  function handlePointerDown(e, row, col) {
+    if (drag.current || e.button !== 0 || !e.isPrimary) return
+    e.preventDefault()
+    gridRef.current.setPointerCapture(e.pointerId)
+    kbAnchor.current = null
+    const start = { row, col }
+    setFocusCell(start)
+    const removing = selected.has(`${days[col]}T${times[row]}`)
+    drag.current = { id: e.pointerId, start, end: start, removing, days }
+    setDragState({ pending: rectangle(start, start), removing })
+  }
 
-  const handlePointerEnter = useCallback(
-    (e, row, col) => {
-      if (!downCell.current) return
-      curCell.current = { row, col: downCell.current.col }
-      const pending = computePendingKeys(downCell.current, curCell.current)
-      setDragState({ pending, removing: downCellWasSelected.current })
-    },
-    [computePendingKeys]
-  )
+  // Capture keeps the gesture alive outside the initial cell. Hit-test the
+  // pointer because touch and captured mouse events target the grid itself.
+  function updateEnd(active) {
+    const cell = document.elementFromPoint(active.x, active.y)?.closest('[data-row]')
+    if (!cell || !gridRef.current.contains(cell)) return
+    const row = Number(cell.dataset.row)
+    const col = Number(cell.dataset.col)
+    if (row === active.end.row && col === active.end.col) return
+    active.end = { row, col }
+    setDragState({ pending: rectangle(active.start, active.end), removing: active.removing })
+  }
 
-  const commitDrag = useCallback(() => {
-    if (!downCell.current) return
-    const pending = computePendingKeys(downCell.current, curCell.current)
+  function moveDrag(e) {
+    const active = drag.current
+    if (active?.id !== e.pointerId || active.days !== days) return
+    active.x = e.clientX
+    active.y = e.clientY
+    updateEnd(active)
+  }
+
+  function finishDrag(e) {
+    const active = drag.current
+    if (active?.id !== e.pointerId) return
+    drag.current = null
+    setDragState(null)
+    if (e.type !== 'pointerup' || active.days !== days) return
     const next = new Set(selected)
-    if (downCellWasSelected.current) {
-      for (const k of pending) next.delete(k)
-    } else {
-      for (const k of pending) next.add(k)
+    for (const key of rectangle(active.start, active.end)) {
+      if (active.removing) next.delete(key)
+      else next.add(key)
     }
     onChange?.(slotsToWindows(next))
-    downCell.current = null
-    curCell.current = null
-    setDragState(null)
-  }, [selected, computePendingKeys, onChange])
+  }
 
+  // A working day is taller than the desktop scroll frame. Keep extending
+  // the preview while the pointer rests at its edge, below the sticky header.
+  const dragging = dragState !== null
   useEffect(() => {
-    document.addEventListener('pointerup', commitDrag)
-    return () => document.removeEventListener('pointerup', commitDrag)
-  }, [commitDrag])
+    if (!dragging) return
+    const frame = scrollRef.current
+    if (frame.scrollHeight <= frame.clientHeight) return
+    const timer = setInterval(() => {
+      const active = drag.current
+      if (!active || active.days !== days || active.y == null) return
+      const { left, right, top, bottom } = frame.getBoundingClientRect()
+      if (active.x < left || active.x > right || active.y < top || active.y > bottom) return
+      const header = gridRef.current.firstElementChild.offsetHeight
+      const direction = active.y > bottom - 24 ? 1 : active.y < top + header + 24 ? -1 : 0
+      if (!direction) return
+      frame.scrollTop += direction * 16
+      updateEnd(active)
+    }, 50)
+    return () => clearInterval(timer)
+  }, [dragging, days, times])
 
   // Keyboard navigation (WCAG 2.1.1) — roving tabindex, arrows move, Space/Enter
   // toggles one cell, Shift+Up/Down extends a block from the anchor's column,
@@ -189,6 +205,7 @@ export default function WeeklyPatternGrid({ value, onChange }) {
   }
 
   function handleGridKeyDown(e) {
+    if (drag.current) return
     const maxRow = times.length - 1
     const maxCol = days.length - 1
     let r = fRow
@@ -238,7 +255,7 @@ export default function WeeklyPatternGrid({ value, onChange }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Drag to paint the times you're usually free. Drag again over a painted cell to clear it.
+          Drag across days and times to mark when you’re free. Start on a marked slot to clear a block.
         </p>
         {windowCount > 0 && (
           <div className="flex items-center gap-3 shrink-0">
@@ -265,14 +282,19 @@ export default function WeeklyPatternGrid({ value, onChange }) {
       )}
       <div className="avails-weekly-frame select-none overflow-hidden rounded-sm border border-input">
         <div
+          ref={scrollRef}
           className="avails-weekly-scroll overflow-auto max-h-[28rem]"
-          style={{ touchAction: 'none', cursor: 'crosshair' }}
+          style={{ cursor: 'crosshair' }}
         >
           <div
             ref={gridRef}
             role="group"
             aria-label="Weekly availability painter. Use arrow keys to move, Space to toggle a slot, Shift with up or down to extend a block."
             onKeyDown={handleGridKeyDown}
+            onPointerMove={moveDrag}
+            onPointerUp={finishDrag}
+            onPointerCancel={finishDrag}
+            onLostPointerCapture={finishDrag}
             className="grid w-full"
             style={{
               gridTemplateColumns: `var(--avails-grid-time-width) repeat(${days.length}, minmax(0, 1fr))`,
@@ -294,14 +316,15 @@ export default function WeeklyPatternGrid({ value, onChange }) {
             {/* Rows */}
             {times.map((time, rowIdx) => (
               <Fragment key={time}>
-                <div className={cn('pr-2 flex items-start justify-end', rowIdx > 0 && '-mt-[0.4375rem]')}>
+                <div className={cn('flex items-start justify-end', usesDayPeriod ? 'pr-1' : 'pr-2', rowIdx > 0 && '-mt-[0.4375rem]')}>
                   <span
+                    data-period={usesDayPeriod || undefined}
                     className={cn(
                       'avails-grid-time tabular-nums',
                       time.endsWith(':00') ? 'text-foreground font-medium' : 'text-muted-foreground'
                     )}
                   >
-                    {time}
+                    {gridTime(time)}
                   </span>
                 </div>
                 {days.map((day, colIdx) => {
@@ -310,7 +333,7 @@ export default function WeeklyPatternGrid({ value, onChange }) {
                   const isPendingAdd = dragState && !dragState.removing && dragState.pending.has(key)
                   const isPendingRemove = dragState && dragState.removing && dragState.pending.has(key)
                   const cellLabel =
-                    `${DAY_LABELS[day]} at ${time}` + (isSelected ? ', selected' : ', not selected')
+                    `${DAY_LABELS[day]} at ${gridTime(time)}` + (isSelected ? ', selected' : ', not selected')
 
                   return (
                     <div
@@ -322,7 +345,7 @@ export default function WeeklyPatternGrid({ value, onChange }) {
                       aria-pressed={isSelected}
                       tabIndex={rowIdx === fRow && colIdx === fCol ? 0 : -1}
                       className={cn(
-                        'avail-cell',
+                        'avail-cell touch-none',
                         time.endsWith(':00') && rowIdx > 0 && 'avail-cell--hour',
                         !isSelected && !isPendingAdd && !isPendingRemove && 'avail-cell--empty',
                         isPendingAdd && 'avail-cell--pending-add',
@@ -330,7 +353,6 @@ export default function WeeklyPatternGrid({ value, onChange }) {
                         isSelected && !isPendingAdd && !isPendingRemove && 'avail-cell--mine',
                       )}
                       onPointerDown={(e) => handlePointerDown(e, rowIdx, colIdx)}
-                      onPointerEnter={(e) => handlePointerEnter(e, rowIdx, colIdx)}
                     />
                   )
                 })}

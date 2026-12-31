@@ -4,12 +4,12 @@ import { cn } from '@/lib/utils'
 export default function ResponsePanel({ responses = [], focusedName, onFocus, hoverSlot = null, hiddenUntilSubmit = false }) {
   const [pinned, setPinned] = useState(null)
 
-  function handleMouseEnter(name) {
-    if (!pinned) onFocus(name)
+  function handlePointerEnter(event, name) {
+    if (event.pointerType === 'mouse' && !pinned) onFocus(name)
   }
 
-  function handleMouseLeave() {
-    if (!pinned) onFocus(null)
+  function handlePointerLeave(event) {
+    if (event.pointerType === 'mouse' && !pinned) onFocus(null)
   }
 
   function handleClick(name) {
@@ -51,17 +51,18 @@ export default function ResponsePanel({ responses = [], focusedName, onFocus, ho
                   isAvailableAtHover && 'bg-success-muted',
                   isUnavailableAtHover && 'opacity-90'
                 )}
-                onMouseEnter={() => handleMouseEnter(r.name)}
-                onMouseLeave={handleMouseLeave}
+                aria-pressed={isPinned}
+                onPointerEnter={event => handlePointerEnter(event, r.name)}
+                onPointerLeave={handlePointerLeave}
                 onClick={() => handleClick(r.name)}
               >
                 <span className="flex items-center gap-1.5">
                   {isAvailableAtHover && (
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className="text-primary shrink-0">
+                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" className="text-primary shrink-0">
                       <path d="M3 8.5L6.5 12L13 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
                     </svg>
                   )}
-                  <span className={cn('font-medium', isUnavailableAtHover ? 'text-muted-foreground' : 'text-foreground')}>
+                  <span className={cn('font-medium wrap-anywhere', isUnavailableAtHover ? 'text-muted-foreground' : 'text-foreground')}>
                     {r.name}
                   </span>
                 </span>

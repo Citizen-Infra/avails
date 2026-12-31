@@ -24,6 +24,11 @@ There is no database. ATProto PDS is the data store:
 4. Creator's OAuth session is used for the creator's own PDS writes (poll create/finalize/unschedule). Participant **responses** no longer ride the creator's session — they go to avails' service repo (see [Service identity](#service-identity)); only the legacy fallback path still uses the creator's session for responses.
 5. Private key for `private_key_jwt` auth stored as base64-encoded JWK in `ATPROTO_PRIVATE_KEY` env var
 
+Website login ties each SDK state to an HttpOnly browser cookie for ten minutes.
+The callback checks that cookie before exchanging a code, leaving the original
+sign-in usable if another browser presents the callback. MCP consent uses its
+own flow cookie. Both flows use the same protected OAuth transport.
+
 ### OAuth/DID response budgets
 
 `lib/budgetedOAuthClient.js` injects a bounded transport for remote OAuth metadata,
@@ -36,6 +41,11 @@ existing safe-fetch default; the structural ceilings are conservative applicatio
 policy, not protocol maxima. Unusually large valid control-plane documents are
 intentionally rejected rather than truncated. Missing or inaccurate Content-Length
 does not bypass streamed byte counting.
+
+`lib/publicOAuthFetch.js` checks IP literals and DNS answers at connection time,
+including new connections made while following redirects. The SDK's HTTPS
+handle lookup uses its own single-use dispatcher with a public address check
+and forbids redirects. Keep the offline transport tests when upgrading Undici.
 
 The SDK's session-construction hook supplies the original transport to PDS record
 requests; no URL-path guessing is used to exempt data traffic. Token refreshes
@@ -79,6 +89,7 @@ avails has its own ATProto account (a `did:plc`, app-password auth — **not** O
 - **`@atproto/lex` generated TypeScript** — server is plain JS, so generated TS in `server/src/lexicons/` is for type reference only. Server uses raw XRPC fetch calls.
 - **Google Calendar** — queries all owner/writer calendars (not just primary). Skips holidays/birthdays by name. Filters out transparent (show as available) and declined events.
 - **Poll edit strips old field names** — when editing a poll created with `earliestTime`/`latestTime`/`slotDuration`, the PUT handler removes these before writing to PDS (lexicon rejects unknown fields).
+- **Grid clocks and conflicts** — Format viewer-local wall times with the browser locale only at display time. Keep slot keys in `HH:mm`. Google Calendar supplies timed intervals, filtered for blocking events. Both dated grids intersect these with the visible slots using an exclusive end. Event titles stay in client memory and never enter poll responses.
 - **Timezone conversion** — slot keys are stored in the creator's timezone (not UTC — see #33 for future migration). `client/src/lib/timezone.js` converts between creator's TZ and viewer's local TZ using **Luxon** (`DateTime.fromObject` with zone). Grid shows viewer's local times. Responses converted back to creator's TZ on save. Per-slot conversion handles DST correctly (better than CabbageMeet's first-date-only approach).
 - **PDS data can be corrupted** — `normalizeResponses()` in PollView.jsx ensures every response has `slots: []` and `name: 'Unknown'` before entering React state. Never access `r.slots` or `r.name` without this normalization layer. All `setResponses` calls MUST go through `normalizeResponses`.
 - **.ics timezone handling** — `ical-generator` with a `timezone` property stamps TZID on DTSTART but doesn't convert the Date from UTC. Don't pass `timezone` — use UTC times and let calendar apps convert. The `location` field is intentionally empty — Avails doesn't know where people meet (Zoom, Meet, offline). Needs integration with conferencing tools to fill it.
@@ -136,7 +147,7 @@ One record per `(scope.type, scope.value)` — publishing again for the same sco
 
 `ca-event` inspection and deletion remain available after grant loss. Only a new or replacement write is gated. Event records remain public participant-owned PDS records; grant loss does not delete them, and expired records are filtered from overlap reads.
 
-Client page: `/availability` route → `client/src/pages/StandingAvailability.jsx` (scope picker that resolves a Bluesky list via `app.bsky.graph.getList` before enabling publish, `WeeklyPatternGrid.jsx` for painting recurring windows, timezone/trust/validUntil controls, publish/edit/delete). `WeeklyPatternGrid` mirrors `SchedulingGrid`'s single-column drag + roving-tabIndex keyboard model (not `AvailGrid`'s multi-column rectangle select) but, unlike `SchedulingGrid`, must hold several non-contiguous windows per day — a committed drag/keypress toggles cells rather than replacing one active block.
+Client page: `/availability` route → `client/src/pages/StandingAvailability.jsx` (scope picker that resolves a Bluesky list via `app.bsky.graph.getList` before enabling publish, `WeeklyPatternGrid.jsx` for painting recurring windows, timezone/trust/validUntil controls, publish/edit/delete). `WeeklyPatternGrid` paints rectangles across visible weekdays. The first slot determines whether the drag adds or removes time. Pointer capture and hit testing support touch, and the desktop frame scrolls at its edges. Arrow keys move focus, Space toggles a slot and Shift+Up/Down extends within one day. Separate windows on the same day are preserved.
 
 ### Discovery + booking (MCP-only, no REST surface)
 
@@ -190,7 +201,7 @@ That route re-issues the invite rather than only writing the record, because a c
 ### Key components
 - `AvailGrid.jsx` — drag-to-paint availability grid. Rectangle selection, commit-on-pointerup, document-level listener. Heatmap from responses, hover tooltips, busy slots overlay. **Paginated** — max 7 dates visible with left/right arrows. Touch drag uses `pointermove` + `elementFromPoint()` (not `pointerenter`, which doesn't fire during touch). Tap-to-highlight in read-only mode uses `activeSlot` state + `activeSlotRef` ref (ref avoids stale closures in document listeners).
 - `Logo.jsx` — shared 4x4 heatmap grid icon representing overlapping availability. Used in all page headers.
-- `SchedulingGrid.jsx` — separate grid for creator scheduling mode. Single-column vertical drag, teal preview. Completely independent from AvailGrid to avoid render loop issues.
+- `SchedulingGrid.jsx` — separate grid for creator scheduling mode. Shares the date page and participant filter with AvailGrid. Each vertical drag replaces one meeting block within a single day. The response draft stays in PollView while scheduling.
 - `GuestModal.jsx` — "Continue as guest" dialog: name + optional email. Shown when anonymous user clicks Save after painting.
 - `PollCreator.jsx` — single-page poll creation form
 - `ResponsePanel.jsx` — sidebar with participant list, bidirectional hover/tap sync with grid. Available names get green checkmark, unavailable dimmed on slot hover/tap.
@@ -227,6 +238,15 @@ Twelve tools:
 | `schedule_call` | Yes (owner or service) | Book a call from members' standing availability — no poll. Resolves a Bluesky-list scope → members' records → best UTC overlap; coverage fallback to a poll + trust split. Takes an optional `idempotencyKey` so a retry returns the first booking rather than making a second. |
 
 ### OAuth
+
+Website logout ends only the browser session. The Account dialog lists the
+signed-in user's assistant links via `GET /api/auth/assistants`. Disconnecting
+one with `DELETE /api/auth/assistants/:id` keeps its registration and removes
+its account link and refresh verifier. The server changes the grant generation
+under the same lock used for exchange and renewal, then saves the client map
+before confirming. Earlier consent flows, codes and access tokens cannot
+restore access after a reconnect. This relies on one server process owning
+the persisted map.
 
 Standard OAuth 2.0 discovery (RFC 9728 + 8414) with PKCE S256 — Claude Code handles auth automatically. Granular ATProto scopes: `repo:chat.avails.scheduling.poll`, `repo:chat.avails.scheduling.response`, and `repo:chat.avails.scheduling.availability`.
 

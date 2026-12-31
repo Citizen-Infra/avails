@@ -19,6 +19,37 @@ export async function apiFetch(path, options = {}) {
 }
 
 export async function getSession() { return apiFetch('/api/auth/session'); }
+export class AccountChangedError extends Error {
+  constructor() {
+    super('Your account changed. Reload this page to see the current account.');
+    this.name = 'AccountChangedError';
+  }
+}
+
+async function accountAction(path, method, did, headers = {}) {
+  if (!did) throw new AccountChangedError();
+  const response = await fetch(path, {
+    method, credentials: 'include', headers: { ...headers, 'X-Avails-Account': did },
+  });
+  if (response.status === 409 || response.status === 401) throw new AccountChangedError();
+  return response;
+}
+
+export async function signOut(did) {
+  const response = await accountAction('/api/auth/logout', 'POST', did);
+  if (!response.ok) throw new Error('Could not sign out. Reload and try again.');
+}
+export async function listAssistants(expectedDid) {
+  const { did, assistants } = await apiFetch('/api/auth/assistants', { cache: 'no-store' });
+  if (!did || did !== expectedDid) throw new AccountChangedError();
+  return assistants;
+}
+export async function disconnectAssistant(id, did) {
+  const response = await accountAction(`/api/auth/assistants/${encodeURIComponent(id)}`, 'DELETE', did, {
+    'X-Avails-Action': 'disconnect',
+  });
+  if (response.status !== 204) throw new Error('Could not disconnect this assistant.');
+}
 export async function createPoll(data) { return trackCompletion(apiFetch('/api/polls', { method: 'POST', body: JSON.stringify(data) }), 'poll_created'); }
 export async function resolvePollSlug(slug, signal) {
   return apiFetch('/api/polls/by-slug/' + encodeURIComponent(slug), { signal });
