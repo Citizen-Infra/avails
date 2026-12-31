@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { validatePollCreate, validatePollUpdate, validateGoogleEvent, validateFinalize, validateMeetingLink } from '../middleware/validate.js';
-import { indexPoll, updatePollStatus, updatePollCommunity, removePoll, listByCommunity } from '../lib/pollIndex.js';
+import { pollSlug, resolvePollSlug, indexPoll, updatePollStatus, updatePollCommunity, removePoll, listByCommunity } from '../lib/pollIndex.js';
 import { generateIcs } from '../lib/ical.js';
 import { sendEmail } from '../lib/email.js';
 import { composeEmail } from '../lib/email-template.js';
@@ -74,7 +74,7 @@ router.post('/', requireAuth, validatePollCreate, async (req, res, next) => {
       createdAt: record.createdAt,
     });
 
-    res.status(201).json({ uri: result.uri, cid: result.cid, rkey, did: req.userDid });
+    res.status(201).json({ uri: result.uri, cid: result.cid, rkey, did: req.userDid, slug: pollSlug(req.userDid, rkey) });
   } catch (err) {
     next(err);
   }
@@ -126,6 +126,7 @@ router.get('/my', requireAuth, async (req, res, next) => {
         rkey: r.uri.split('/').pop(),
         did,
         ...r.value,
+        slug: pollSlug(did, r.uri.split('/').pop()),
       }))
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
@@ -133,6 +134,14 @@ router.get('/my', requireAuth, async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+// Resolve only the public record identity. Normal reads still go through the
+// existing poll and response routes, including their visibility checks.
+router.get('/by-slug/:slug', (req, res) => {
+  const identity = resolvePollSlug(req.params.slug);
+  if (!identity) return res.status(404).json({ error: 'Poll not found' });
+  res.json(identity);
 });
 
 // GET /:did/:rkey — read poll + responses from PDS (unauthenticated)
@@ -153,7 +162,7 @@ router.get('/:did/:rkey', async (req, res, next) => {
     // Response records: creator repo (legacy) + service repo (new), merged (#42).
     const responses = await fetchPollResponses(did, rkey, poll.value);
 
-    res.json({ poll: poll.value, uri: poll.uri, cid: poll.cid, responses });
+    res.json({ slug: pollSlug(did, rkey), poll: poll.value, uri: poll.uri, cid: poll.cid, responses });
   } catch (err) {
     next(err);
   }

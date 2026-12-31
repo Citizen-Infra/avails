@@ -293,12 +293,18 @@ Boots used to log `Failed to restore OAuth session … invalid_client_metadata` 
 | cibc | news, resources, events |
 | nsrt | links, events |
 
+## Poll sharing
+
+The poll index stores the slug alongside the DID and record key. Startup rebuilds the reverse lookup and assigns missing slugs to older entries. These aliases depend on the same persisted volume and periodic flush as the rest of the index. The slug survives title edits and is removed with the index entry. It is public, never an authorization credential.
+
+Both poll paths serve the same HTML metadata. The client resolves `/p/:slug` through `GET /api/polls/by-slug/:slug` and uses the existing record routes for reads and writes. MCP creation and sharing prefer the alias. Email and ICS links retain the record path.
+
+The metadata handler coalesces public record reads for 60 seconds. Indexed records with a CID receive a versioned `/p/:slug/og.png` link. Rendering runs on image requests only, with up to 64 rendered PNGs cached by slug and CID. The static homepage artwork also serves as the fallback.
+
 ## Known architectural debts
 
 - ~~**Response storage coupled to creator session** (#42)~~ — RESOLVED (Stage 1) by the service identity: new responses write to avails' own repo, reads merge creator+service (see [Service identity](#service-identity)). Remaining: Stage 2 (authenticated respondents own their responses in their own PDS) and private-scope responses.
 - **OAuth scope upgrades don't re-prompt** (#49) — ATProto OAuth caches grants, so adding a future scope may require a versioned client metadata URL. Scope removal for #186 deliberately kept the existing client ID: no re-consent is needed to request less access.
-- **No OG metadata** (#46) — poll links show no preview in Telegram/Slack/social media.
-- **ATProto DID URLs** (#45) — poll URLs contain long DIDs; slug-based URLs planned.
 - ~~**No persistent availability** (#47)~~ — RESOLVED by the standing-availability feature (`chat.avails.scheduling.availability` — see [Standing availability](#standing-availability)). Participants publish availability once per group; `schedule_call` books from it directly. Both scope kinds resolve; `ca-community` requires the caller to supply `voterDids`.
 - **Self-service community connection** (#44) — users can't connect their own Telegram groups; blocked by community-admin.
 

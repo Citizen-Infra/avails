@@ -119,3 +119,67 @@ test('missing build returns the existing 404 without trying a PDS', async t => {
   const res = f.response(); await pollOgHandler(f.dir)(f.request, res);
   assert.equal(res.code, 404); assert.equal(res.body, 'index.html not found');
 });
+
+test('both poll links share one versioned card without response or meeting data', async t => {
+  const f = handlerFixture(t);
+  const { indexPoll, pollSlug, removePoll } = await import('../src/lib/pollIndex.js');
+  const { pollImageHandler } = await import('../src/lib/og.js');
+  const { did, rkey } = f.request.params;
+  const poll = {
+    title: 'Café & planning', dates: ['2032-04-04', '2032-04-01'], timezone: 'Europe/Belgrade',
+    hideResponsesUntilSubmit: true, responses: [{ name: 'PRIVATE_PERSON' }], meetingUrl: 'PRIVATE_LINK',
+  };
+  indexPoll(did, rkey, poll);
+  t.after(() => removePoll(did, rkey));
+  const slug = pollSlug(did, rkey);
+  let calls = 0;
+  globalThis.fetch = async url => {
+    calls++;
+    if (url.startsWith('https://plc.directory/')) return Response.json({ service: [] });
+    return Response.json({ value: poll, cid: 'fixture1' });
+  };
+  const alias = { ...f.request, params: { slug } };
+  const html = pollOgHandler(f.dir);
+  for (const req of [alias, f.request]) {
+    const res = f.response();
+    await html(req, res);
+    assert.equal(meta(res.body, 'og:url'), 'https://avails.example.test/p/' + slug);
+    assert.equal(meta(res.body, 'twitter:image'), meta(res.body, 'og:image'));
+    assert.equal(meta(res.body, 'og:image'), 'https://avails.example.test/p/' + slug + '/og.png?v=fixture1');
+    assert.match(meta(res.body, 'og:image:alt'), /Café &amp; planning/);
+    assert.equal(meta(res.body, 'twitter:image:alt'), meta(res.body, 'og:image:alt'));
+    assert.doesNotMatch(res.body, /PRIVATE_/);
+  }
+  const imageHandler = pollImageHandler(f.dir);
+  const png = () => ({ ...f.response(), set() { return this; } });
+  const a = png(), b = png();
+  await Promise.all([imageHandler(alias, a), imageHandler(alias, b)]);
+  assert.equal(a.contentType, 'image/png');
+  assert.equal(a.body.readUInt32BE(16), 1200);
+  assert.equal(a.body.readUInt32BE(20), 630);
+  assert.equal(a.body, b.body);
+  assert.equal(calls, 2);
+  removePoll(did, rkey);
+  const missing = f.response();
+  await html(alias, missing);
+  assert.equal(missing.code, 404);
+  assert.equal(calls, 2);
+});
+
+test('a renderer failure serves the branded PNG without losing poll text', async t => {
+  const f = handlerFixture(t);
+  const { indexPoll, pollSlug, removePoll } = await import('../src/lib/pollIndex.js');
+  const { pollImageHandler } = await import('../src/lib/og.js');
+  const { did, rkey } = f.request.params;
+  const poll = { title: 'Fallback', timezone: 'UTC' };
+  indexPoll(did, rkey, poll);
+  t.after(() => removePoll(did, rkey));
+  globalThis.fetch = async url => Response.json(url.includes('plc.directory') ? {} : { value: poll, cid: 'revision' });
+  const request = { params: { slug: pollSlug(did, rkey) } };
+  const fallback = { set() { return this; }, sendFile(file) { this.file = file; } };
+  await pollImageHandler(f.dir, async () => { throw new Error('No native library'); })(request, fallback);
+  assert.equal(fallback.file, path.join(f.dir, 'og-image-open-index.png'));
+  const html = f.response();
+  await pollOgHandler(f.dir)(f.request, html);
+  assert.equal(meta(html.body, 'og:title'), 'Fallback — Avails');
+});

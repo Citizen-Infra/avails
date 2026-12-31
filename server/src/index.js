@@ -16,13 +16,13 @@ import openmeetRoutes from './routes/openmeet.js';
 import { corsOriginCheck } from './lib/corsOrigins.js';
 import { legacyHostRedirect } from './middleware/legacyHostRedirect.js';
 import { startPersistence, markDirty, saveNow } from './lib/persistence.js';
-import { backfillCommunityFeedPublished } from './lib/pollIndex.js';
+import { backfillCommunityFeedPublished, restorePollSlugs } from './lib/pollIndex.js';
 import { cleanupExpiredSessions, sessions } from './lib/sessionStore.js';
 import { spaFallback } from './middleware/spaFallback.js';
 import mcpOauthRoutes from './mcp/oauth.js';
 import { migrateLegacyMcpLinks } from './mcp/migration.js';
 import { handleMcp, handleMcpDelete, handleMcpGet } from './mcp/handler.js';
-import { pollOgHandler } from './lib/og.js';
+import { pollOgHandler, pollImageHandler } from './lib/og.js';
 import { secretMatches, bearerFrom } from './lib/bearerAuth.js';
 
 dotenv.config();
@@ -189,7 +189,8 @@ const clientDist = path.join(__dirname, '../../client/dist');
 // Intercept poll URLs BEFORE express.static so we can inject per-poll Open
 // Graph metadata for link-preview crawlers (Telegram, Slack, Discord, etc).
 // SPA crawlers don't run JS, so the HTML has to carry the tags.
-app.get('/p/:did/:rkey', pollOgHandler(clientDist));
+app.get('/p/:slug([a-z0-9-]+)/og.png', pollImageHandler(clientDist));
+app.get(['/p/:slug', '/p/:did/:rkey'], pollOgHandler(clientDist));
 
 app.use(express.static(clientDist));
 
@@ -215,6 +216,7 @@ process.on('unhandledRejection', (err) => {
 
 async function start() {
   await startPersistence();
+  restorePollSlugs();
   // One-time, persisted-marker migration: pre-fix MCP links and refresh
   // verifiers are not trusted, so those connections sign in again. Local only;
   // never restores OAuth sessions at startup (see CLAUDE.md).

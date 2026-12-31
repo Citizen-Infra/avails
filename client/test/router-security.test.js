@@ -23,7 +23,7 @@ test('the application retains BrowserRouter and its existing public routes', () 
   assert.match(read('src/main.jsx'), /<BrowserRouter>/)
   assert.deepEqual(routes.map(route => route.path), [
     '/', '/about', '/privacy', '/terms', '/standing', '/calls/:id',
-    '/availability', '/p/:did/:rkey', '*',
+    '/availability', '/p/:did/:rkey', '/p/:slug', '*',
   ])
 })
 
@@ -65,4 +65,17 @@ test('the legacy standing-availability alias retains replacement semantics', asy
     await router.navigate(-1)
     assert.equal(router.state.location.pathname, '/')
   } finally { router.dispose() }
+})
+
+test('shared slugs match the router and keep the guest identity from raw and escaped links', async () => {
+  const { pollPath, responseKeys } = await import('../src/lib/pollPath.js')
+  const record = { did: 'did:plc:fixture', rkey: 'abc', slug: 'planning-ab12' }
+  const route = matchRoutes(routes, pollPath(record)).at(-1)
+  assert.equal(route.route.id, '/p/:slug')
+  assert.deepEqual(route.params, { slug: record.slug })
+  assert.equal(pollPath({ ...record, slug: undefined }), '/p/did:plc:fixture/abc')
+  const keys = responseKeys(record)
+  assert.equal(keys[0], 'avails:response:/p/did:plc:fixture/abc')
+  assert.ok(keys.includes('avails:response:/p/did%3Aplc%3Afixture/abc'))
+  assert.deepEqual(keys, responseKeys({ ...record, slug: undefined }))
 })

@@ -9,7 +9,7 @@ import {
 import { MoreHorizontal } from 'lucide-react'
 import { descriptionLinks } from '@/lib/descriptionLinks'
 
-export default function PollHeader({ poll, did, rkey, isCreator, onEditClick, onDeleteClick, onScheduleClick, onUnscheduleClick, schedulingMode, submitted, responseRkey, onEditResponse, onDeleteResponse, showCalendarConnect, onConnectGoogleCalendar, connectingCalendar }) {
+export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onDeleteClick, onScheduleClick, onUnscheduleClick, schedulingMode, submitted, responseRkey, onEditResponse, onDeleteResponse, showCalendarConnect, onConnectGoogleCalendar, connectingCalendar }) {
   const [copied, setCopied] = useState(false)
 
   const scheduleButton = useRef(null)
@@ -20,8 +20,7 @@ export default function PollHeader({ poll, did, rkey, isCreator, onEditClick, on
   }, [schedulingMode])
 
   function copyLink() {
-    const url = `${window.location.origin}/p/${did}/${rkey}`
-    navigator.clipboard.writeText(url).then(() => {
+    navigator.clipboard.writeText(shareUrl).then(() => {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     })

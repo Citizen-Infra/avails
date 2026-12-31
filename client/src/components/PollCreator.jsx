@@ -1,3 +1,4 @@
+import { pollPath } from '@/lib/pollPath'
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router'
 
@@ -69,7 +70,7 @@ export default function PollCreator() {
         hideResponsesUntilSubmit: hideResponsesUntilSubmit || undefined,
       }
       const result = await createPoll(payload)
-      navigate(`/p/${result.did}/${result.rkey}`)
+      navigate(pollPath(result))
     } catch (err) {
       setError(err.message || 'Failed to create poll.')
       setSubmitting(false)

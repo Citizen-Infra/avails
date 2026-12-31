@@ -94,9 +94,13 @@ Use the repo's Node 22 line ([`.node-version`](.node-version)); the shared packa
 
 ### Social previews
 
-The homepage and poll links share [`og-image-open-index.png`](client/public/og-image-open-index.png), a 1200×630 Open Index cover. It contains only the existing mark, landing headline and a fixed illustrative grid—not participant names, response counts or availability. Poll links still inject their own escaped title and authored description (or date/time fallback) into document, OG and Twitter metadata. Unavailable polls retain the generic preview. The image alt text describes the shared artwork, not a particular poll.
+New polls get a share link such as `/p/team-planning-a19b3c721efa`. The title portion stays fixed after a rename so links already in messages keep working. The record URL `/p/:did/:rkey` still works, including for polls outside the local index. Existing guest responses can be edited from either link in the same browser.
 
-The editable source is [`client/scripts/social-preview.html`](client/scripts/social-preview.html). It uses the pinned foundation's local Public Sans/tokens, the favicon and the app's `slotOpacity` function; it reads no API or poll data. The source page is development-only, not an application route or a Vite build entry. Production ships the PNG, not the source page.
+Indexed polls share a 1200×630 PNG with the poll title, status, dates and timezone. Scheduled cards show the confirmed time. The server reads only the public poll record for previews. Participant names, response counts, availability and meeting links are excluded from the artwork. The HTML includes the escaped title and authored description or a date/time summary.
+
+The homepage and fallback use [the generic cover](client/public/og-image-open-index.png). The dynamic renderer loads the pinned Public Sans font from the installed client package and uses the local favicon. If the native renderer fails, the server serves the generic cover.
+
+The generic cover’s editable source is [`client/scripts/social-preview.html`](client/scripts/social-preview.html). It uses the pinned foundation's local Public Sans/tokens, the favicon and the app's `slotOpacity` function; it reads no API or poll data. The source page is development-only, not an application route or a Vite build entry. Production ships the PNG, not the source page.
 
 To regenerate after an artwork change:
 
@@ -267,8 +271,6 @@ Avails is part of the [Citizen Infrastructure](https://github.com/Citizen-Infra)
 - [Create calendar events directly](https://github.com/Citizen-Infra/avails/issues/7) via API on finalize (not just .ics email)
 
 **Next — polish and ecosystem:**
-- [Human-readable poll URLs via slug](https://github.com/Citizen-Infra/avails/issues/45) — `/p/cibc-season-2` instead of DID paths
-- [Open Graph metadata](https://github.com/Citizen-Infra/avails/issues/46) — rich previews in Telegram, Slack, social media
 - [Persistent availability](https://github.com/Citizen-Infra/avails/issues/47) — fill once, apply to all overlapping polls, auto-update on scheduling
 - [Decouple response storage from creator session](https://github.com/Citizen-Infra/avails/issues/42) — partially addressed: resilient session restore with lazy on-demand reconnection ([#42 comment](https://github.com/Citizen-Infra/avails/issues/42)). Full decoupling (server-managed identity) is future work.
 - [Self-service community connection](https://github.com/Citizen-Infra/avails/issues/44) — users connect their own Telegram groups (blocked by [community-admin](https://github.com/Citizen-Infra/community-admin))
