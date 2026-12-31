@@ -110,6 +110,14 @@ To regenerate after an artwork change:
 4. Inspect the image at 1200, 600 and 360px wide. When checking a newly created public file through Vite, restart the dev server after export or intercept the saved PNG bytes: the dev server's public-file cache can otherwise briefly return HTML instead of the new image.
 5. Run client/server tests and the client build below. Stop the temporary browser/dev server afterward. Never use a real poll screenshot or live PDS resolution as a preview fixture.
 
+### Private poll email
+
+Poll creation and anonymous voting work without email. Email enrollment requires a working Resend configuration, a durable writable `DATA_DIR` and a dedicated `AVAILS_CONTACT_KEY` containing 32 cryptographically random bytes encoded as standard base64. Keep the key in the deployment secret manager, separate from the volume and other credentials. Preserve it across restarts and restores. Replacing it without a coordinated re-encryption makes existing contacts unreadable. No key is generated automatically.
+
+This design assumes one Avails writer on one mounted volume. The server writes encrypted files to `DATA_DIR/poll-contacts/`. Back up the directory as sensitive data, limit retention and protect the key separately. A missing key or failed save returns `emailUnavailable` alongside the successful poll or response. The client still lets people share the poll and vote. A failed cleanup returns `contactCleanupPending`. Restore storage access and verify cleanup before treating deletion as complete.
+
+New contact fields stay out of AT Protocol repositories, REST and MCP results and browser response storage. Guest edits keep the original private address. Delete and resubmit to change it. The notification service can still use an address on a matching legacy record. This release performs no bulk migration, removal of historical records or recall of independent copies. See [architecture](docs/architecture.md#private-poll-contacts) for lifecycle and recovery.
+
 ### Optional product analytics
 
 The approved target is [Avails’ US PostHog project 693844](https://us.posthog.com/project/693844). [`analyticsConfig.js`](client/src/lib/analyticsConfig.js) holds its **public ingestion token**, US ingest host and an explicit `enabled` switch. This is intentionally public browser configuration, not a secret or personal API key. Set `enabled: false` and deploy to disable the integration globally; never substitute a private API key. No PostHog SDK, script, feature-flag request, replay or autocapture is loaded.
@@ -202,7 +210,7 @@ Two custom record types in [`lexicons/`](lexicons/):
 
 **`chat.avails.scheduling.poll`** — the scheduling poll (dates, time range, slot duration, community tag, notification preferences). Stored in the creator's PDS.
 
-**`chat.avails.scheduling.response`** — a participant's availability (name, selected time slots, optional email). Stored in the creator's PDS on their behalf.
+**`chat.avails.scheduling.response`** — a participant's public name and selected time slots. Avails writes to its service repository when configured and otherwise uses the creator's repository. Put addresses only in the optional email fields. Free text is public.
 
 TypeScript types are generated with `npx @atproto/lex build`.
 

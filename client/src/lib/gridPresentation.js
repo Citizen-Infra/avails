@@ -33,6 +33,19 @@ const clock = new Intl.DateTimeFormat(undefined, {
 })
 
 export function gridTime(time) {
-  const [hour, minute] = time.split(':').map(Number)
-  return clock.format(Date.UTC(2000, 0, 1, hour, minute))
+  const [hour, minute] = time.slice(0, 5).split(':').map(Number)
+  const label = clock.format(Date.UTC(2000, 0, 1, hour, minute))
+  return time.length > 5 ? label + '②' : label
+}
+
+// Different local dates can have different rows after a timezone shift.
+// Keep one real slot in the tab order even when paging into a sparse column.
+export function validRow(dates, times, validSlots, row, col, direction = 0) {
+  const valid = index => validSlots.has(dates[col] + 'T' + times[index])
+  if (valid(row)) return row
+  for (let delta = 1; delta < times.length; delta++) {
+    if (direction >= 0 && row + delta < times.length && valid(row + delta)) return row + delta
+    if (direction <= 0 && row >= delta && valid(row - delta)) return row - delta
+  }
+  return -1
 }

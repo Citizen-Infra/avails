@@ -55,6 +55,16 @@ export default function PollCreator() {
       return
     }
 
+    if (!earliestTime || !latestTime || latestTime <= earliestTime) {
+      setError('Latest time must be later than earliest time on the same day.')
+      return
+    }
+
+    if (Boolean(notifyEmail.trim()) !== Boolean(notifyAfter)) {
+      setShowAdvanced(true)
+      setError('Enter both a response count and an email, or leave both blank.')
+      return
+    }
     setSubmitting(true)
     try {
       const payload = {
@@ -70,7 +80,7 @@ export default function PollCreator() {
         hideResponsesUntilSubmit: hideResponsesUntilSubmit || undefined,
       }
       const result = await createPoll(payload)
-      navigate(pollPath(result))
+      navigate(pollPath(result), { state: { createdPoll: true, emailUnavailable: result.emailUnavailable } })
     } catch (err) {
       setError(err.message || 'Failed to create poll.')
       setSubmitting(false)
@@ -244,12 +254,17 @@ export default function PollCreator() {
                 <Label htmlFor="notify-email" className="text-base font-medium text-foreground">Notification email <span className="text-muted-foreground text-sm font-normal">(optional)</span></Label>
                 <Input
                   id="notify-email"
+                  aria-describedby="notify-use"
+                  maxLength={200}
                   type="email"
                   placeholder="you@example.com"
                   value={notifyEmail}
                   onChange={e => setNotifyEmail(e.target.value)}
                   className="border-input bg-card text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                 />
+                <p id="notify-use" className="text-sm text-foreground-secondary">
+                  Set a response count and an email address for one private notification. The address stays out of the public poll.
+                </p>
               </div>
 
               {/* Privacy option */}
@@ -271,7 +286,7 @@ export default function PollCreator() {
 
         {/* Error */}
         {error && (
-          <p className="text-sm text-destructive">{error}</p>
+          <p role="alert" className="text-sm text-destructive">{error}</p>
         )}
 
         {/* Submit */}

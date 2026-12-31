@@ -20,9 +20,9 @@ export default function DeletePollDialog({ open, onOpenChange, did, rkey }) {
     setLoading(true)
     setError(null)
     try {
-      await deletePoll(did, rkey)
+      const result = await deletePoll(did, rkey)
       onOpenChange(false)
-      navigate('/')
+      navigate('/', { state: { contactCleanupPending: result.contactCleanupPending } })
     } catch (err) {
       setError(err.message)
       setLoading(false)
@@ -36,7 +36,7 @@ export default function DeletePollDialog({ open, onOpenChange, did, rkey }) {
           <DialogTitle className="text-foreground">Delete this poll?</DialogTitle>
         </DialogHeader>
         <p className="text-base text-foreground-secondary">
-          This will permanently remove the poll and all responses from your PDS. This cannot be undone.
+          This deletes the poll and its private email list. Public responses and copies may remain. This cannot be undone.
         </p>
         {error && (
           <p className="text-sm text-destructive">{error}</p>

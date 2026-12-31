@@ -1,3 +1,5 @@
+import { validAddress } from '../lib/pollContacts.js';
+import { pollRangeError } from '../lib/pollTime.js';
 /**
  * Input validation for poll and response creation/update.
  * Whitelist allowed fields, validate types and ranges.
@@ -6,7 +8,6 @@
 import { normalizeMeetingUrl } from '../lib/meetingUrl.js';
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_REGEX = /^\d{2}:\d{2}$/;
 const SLOT_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
 export function validatePollCreate(req, res, next) {
@@ -34,12 +35,8 @@ export function validatePollCreate(req, res, next) {
     errors.push('dates must be YYYY-MM-DD strings');
   }
 
-  if (!timeRange || typeof timeRange !== 'object' || !timeRange.start || !timeRange.end) {
-    errors.push('timeRange with start and end is required');
-  } else {
-    if (!TIME_REGEX.test(timeRange.start)) errors.push('timeRange.start must be HH:MM');
-    if (!TIME_REGEX.test(timeRange.end)) errors.push('timeRange.end must be HH:MM');
-  }
+  const rangeError = pollRangeError(timeRange);
+  if (rangeError) errors.push(rangeError);
 
   if (!slotMinutes || ![15, 30, 60].includes(slotMinutes)) {
     errors.push('slotMinutes must be 15, 30, or 60');
@@ -55,8 +52,8 @@ export function validatePollCreate(req, res, next) {
     errors.push('community must be a string');
   }
 
-  if (notifyAfter !== undefined && (typeof notifyAfter !== 'number' || notifyAfter < 1)) {
-    errors.push('notifyAfter must be a positive integer');
+  if ((notifyEmail || notifyAfter !== undefined) && (!Number.isSafeInteger(notifyAfter) || notifyAfter < 1)) {
+    errors.push('Enter a positive whole response count for notifications.');
   }
 
   if (notifyVia !== undefined && !['email', 'telegram'].includes(notifyVia)) {
@@ -65,6 +62,8 @@ export function validatePollCreate(req, res, next) {
 
   if (notifyEmail !== undefined && typeof notifyEmail !== 'string') {
     errors.push('notifyEmail must be a string');
+  } else if (notifyEmail && !validAddress(notifyEmail.trim())) {
+    errors.push('Enter one valid notification email address.');
   }
 
   if (hideResponsesUntilSubmit !== undefined && typeof hideResponsesUntilSubmit !== 'boolean') {
@@ -108,6 +107,8 @@ export function validateResponseCreate(req, res, next) {
     errors.push('email must be a string');
   } else if (email && email.length > 200) {
     errors.push('email must be under 200 characters');
+  } else if (email && !validAddress(email.trim())) {
+    errors.push('Enter one valid email address.');
   }
 
   if (!slots || !Array.isArray(slots) || slots.length === 0) {
@@ -162,12 +163,8 @@ export function validatePollUpdate(req, res, next) {
   }
 
   if (timeRange !== undefined) {
-    if (!timeRange.start || !timeRange.end) {
-      errors.push('timeRange must have start and end');
-    } else {
-      if (!TIME_REGEX.test(timeRange.start)) errors.push('timeRange.start must be HH:MM');
-      if (!TIME_REGEX.test(timeRange.end)) errors.push('timeRange.end must be HH:MM');
-    }
+    const rangeError = pollRangeError(timeRange);
+    if (rangeError) errors.push(rangeError);
   }
 
   if (slotMinutes !== undefined && ![15, 30, 60].includes(slotMinutes)) {
@@ -208,10 +205,7 @@ export function validatePollUpdate(req, res, next) {
 // user-supplied URL bound for an .ics and an href — exactly the kind of field
 // the rule exists for.
 //
-// notifyEmails is passed through as a plain array of strings. It is a fallback
-// list of addresses the client collected, and the route already de-dupes it
-// against the responses; the point here is that it cannot arrive as an object
-// or a nested structure.
+// Validate the legacy client field for compatibility, but never forward recipients.
 export function validateFinalize(req, res, next) {
   const { finalTime, finalDuration, notifyEmails, meetingUrl } = req.body;
 
@@ -247,7 +241,6 @@ export function validateFinalize(req, res, next) {
   }
 
   req.validatedBody = { finalTime, finalDuration };
-  if (notifyEmails !== undefined) req.validatedBody.notifyEmails = notifyEmails;
   // Only when the caller mentioned the field. Absence must stay distinguishable
   // from an explicit clear: a client that finalizes without knowing about
   // meeting links should not wipe one that is already set.

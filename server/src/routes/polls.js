@@ -1,3 +1,4 @@
+import { acceptedCount, publicRecord, saveOrganizer, recipients, removePollContacts } from '../lib/pollContacts.js';
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { validatePollCreate, validatePollUpdate, validateGoogleEvent, validateFinalize, validateMeetingLink } from '../middleware/validate.js';
@@ -53,7 +54,7 @@ router.post('/', requireAuth, validatePollCreate, async (req, res, next) => {
   try {
     const record = {
       $type: POLL_COLLECTION,
-      ...req.validatedBody,
+      ...publicRecord(req.validatedBody),
       createdAt: new Date().toISOString(),
       status: 'open',
     };
@@ -74,7 +75,9 @@ router.post('/', requireAuth, validatePollCreate, async (req, res, next) => {
       createdAt: record.createdAt,
     });
 
-    res.status(201).json({ uri: result.uri, cid: result.cid, rkey, did: req.userDid, slug: pollSlug(req.userDid, rkey) });
+    const { notifyEmail } = req.validatedBody;
+    const emailUnavailable = notifyEmail && !(await saveOrganizer(req.userDid, rkey, notifyEmail));
+    res.status(201).json({ ...(emailUnavailable && { emailUnavailable: true }), uri: result.uri, cid: result.cid, rkey, did: req.userDid, slug: pollSlug(req.userDid, rkey) });
   } catch (err) {
     next(err);
   }
@@ -125,7 +128,7 @@ router.get('/my', requireAuth, async (req, res, next) => {
         cid: r.cid,
         rkey: r.uri.split('/').pop(),
         did,
-        ...r.value,
+        ...publicRecord(r.value),
         slug: pollSlug(did, r.uri.split('/').pop()),
       }))
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -162,7 +165,7 @@ router.get('/:did/:rkey', async (req, res, next) => {
     // Response records: creator repo (legacy) + service repo (new), merged (#42).
     const responses = await fetchPollResponses(did, rkey, poll.value);
 
-    res.json({ slug: pollSlug(did, rkey), poll: poll.value, uri: poll.uri, cid: poll.cid, responses });
+    res.json({ slug: pollSlug(did, rkey), poll: publicRecord(poll.value), uri: poll.uri, cid: poll.cid, responses: responses.map(publicRecord) });
   } catch (err) {
     next(err);
   }
@@ -189,8 +192,8 @@ router.put('/:did/:rkey', requireAuth, validatePollUpdate, async (req, res, next
 
     // Merge validated fields into existing record
     const updatedRecord = {
-      ...existingData.value,
-      ...req.validatedBody,
+      ...publicRecord(existingData.value),
+      ...publicRecord(req.validatedBody),
     };
 
     // Remove old field names that aren't in the lexicon schema
@@ -258,7 +261,7 @@ router.put('/:did/:rkey/finalize', requireAuth, validateFinalize, async (req, re
       return res.status(403).json({ error: 'Only the poll creator can finalize' });
     }
 
-    const { finalTime, finalDuration, notifyEmails, meetingUrl } = req.validatedBody;
+    const { finalTime, finalDuration, meetingUrl } = req.validatedBody;
 
     // Read existing record to merge fields and get CID for swap
     const pds = await resolvePds(did);
@@ -268,7 +271,7 @@ router.put('/:did/:rkey/finalize', requireAuth, validateFinalize, async (req, re
     const existingData = await existing.json();
 
     const updatedRecord = {
-      ...existingData.value,
+      ...publicRecord(existingData.value),
       finalTime,
       finalDuration,
       status: 'finalized',
@@ -308,10 +311,8 @@ router.put('/:did/:rkey/finalize', requireAuth, validateFinalize, async (req, re
     });
     const icsBase64 = Buffer.from(icsContent).toString('base64');
 
-    // Collect emails from responses (fallback to notifyEmails from client)
-    const responseEmails = pollResponses.filter((r) => r.email).map((r) => r.email);
-    const clientEmails = Array.isArray(notifyEmails) ? notifyEmails : [];
-    const emailList = [...new Set([...responseEmails, ...clientEmails])];
+    const { emails: emailList, emailUnavailable } = await recipients(did, rkey, pollResponses, finalTime);
+    let results = [];
     if (emailList.length > 0) {
       const whenStr = new Date(updatedRecord.finalTime).toLocaleString('en-US', {
         dateStyle: 'full',
@@ -331,7 +332,7 @@ router.put('/:did/:rkey/finalize', requireAuth, validateFinalize, async (req, re
         footer:
           'You are receiving this because you answered this poll or were added to its notification list. No action is needed.',
       });
-      await Promise.allSettled(
+      results = await Promise.allSettled(
         emailList.map((email) =>
           sendEmail({
             to: email,
@@ -348,7 +349,7 @@ router.put('/:did/:rkey/finalize', requireAuth, validateFinalize, async (req, re
       );
     }
 
-    res.json({ ok: true });
+    res.json({ ok: true, emailUnavailable: emailUnavailable || acceptedCount(results) < emailList.length || undefined });
   } catch (err) {
     next(err);
   }
@@ -399,7 +400,7 @@ router.put('/:did/:rkey/meeting-link', requireAuth, validateMeetingLink, async (
       return res.json({ ok: true, changed: false, meetingUrl });
     }
 
-    const updatedRecord = { ...existingData.value };
+    const updatedRecord = { ...publicRecord(existingData.value) };
     if (meetingUrl === null) delete updatedRecord.meetingUrl;
     else updatedRecord.meetingUrl = meetingUrl;
 
@@ -427,7 +428,8 @@ router.put('/:did/:rkey/meeting-link', requireAuth, validateMeetingLink, async (
     });
     const icsBase64 = Buffer.from(icsContent).toString('base64');
 
-    const emailList = [...new Set(pollResponses.filter((r) => r.email).map((r) => r.email))];
+    const { emails: emailList, emailUnavailable } = await recipients(did, rkey, pollResponses);
+    let results = [];
     if (emailList.length > 0) {
       const whenStr = new Date(updatedRecord.finalTime).toLocaleString('en-US', {
         dateStyle: 'full',
@@ -453,7 +455,7 @@ router.put('/:did/:rkey/meeting-link', requireAuth, validateMeetingLink, async (
         action: removed ? { label: 'View the poll', url } : { label: 'Join the call', url: meetingUrl },
         footer: 'You are receiving this because you answered this poll. The meeting time is unchanged.',
       });
-      await Promise.allSettled(
+      results = await Promise.allSettled(
         emailList.map((email) =>
           sendEmail({
             to: email,
@@ -467,7 +469,8 @@ router.put('/:did/:rkey/meeting-link', requireAuth, validateMeetingLink, async (
       );
     }
 
-    res.json({ ok: true, changed: true, meetingUrl, notified: emailList.length });
+    const notified = acceptedCount(results);
+    res.json({ ok: true, changed: true, meetingUrl, emailUnavailable: emailUnavailable || notified < emailList.length || undefined, notified });
   } catch (err) {
     next(err);
   }
@@ -491,14 +494,14 @@ router.delete('/:did/:rkey/finalize', requireAuth, async (req, res, next) => {
     const existing = await fetch(getUrl);
     if (!existing.ok) return res.status(404).json({ error: 'Poll not found' });
     const existingData = await existing.json();
-    const existingValue = existingData.value;
+    const existingValue = publicRecord(existingData.value);
 
     if (!existingValue.finalTime) {
       return res.status(400).json({ error: 'Poll is not scheduled' });
     }
 
     // Snapshot for the cancellation email — needs title + finalTime/Duration pre-clear
-    const snapshot = { ...existingValue };
+    const snapshot = { ...publicRecord(existingValue) };
 
     // Build the new record without the scheduling fields. meetingUrl goes with
     // them: the link belongs to the meeting, not to the poll, so leaving it
@@ -522,8 +525,9 @@ router.delete('/:did/:rkey/finalize', requireAuth, async (req, res, next) => {
     const pollResponses = await fetchPollResponses(did, rkey, updatedRecord);
 
     const participants = pollResponses.filter((r) => r.name).map((r) => r.name);
-    const emailList = [...new Set(pollResponses.filter((r) => r.email).map((r) => r.email))];
+    const { emails: emailList, emailUnavailable } = await recipients(did, rkey, pollResponses, null);
 
+    let results = [];
     if (emailList.length > 0) {
       const cancelIcs = generateIcs({
         poll: snapshot,
@@ -553,7 +557,7 @@ router.delete('/:did/:rkey/finalize', requireAuth, async (req, res, next) => {
           'You are receiving this because you answered this poll or were added to its notification list.',
       });
 
-      await Promise.allSettled(
+      results = await Promise.allSettled(
         emailList.map((email) =>
           sendEmail({
             to: email,
@@ -570,10 +574,12 @@ router.delete('/:did/:rkey/finalize', requireAuth, async (req, res, next) => {
       );
     }
 
+    const emailsSent = acceptedCount(results);
     res.json({
       ok: true,
       openmeetDeleted: false,
-      emailsSent: emailList.length,
+      emailUnavailable: emailUnavailable || emailsSent < emailList.length || undefined,
+      emailsSent,
     });
   } catch (err) {
     next(err);
@@ -598,14 +604,14 @@ router.put('/:did/:rkey/google-event', requireAuth, validateGoogleEvent, async (
     const existing = await fetch(getUrl);
     if (!existing.ok) return res.status(404).json({ error: 'Poll not found' });
     const existingData = await existing.json();
-    const existingValue = existingData.value;
+    const existingValue = publicRecord(existingData.value);
 
     if (!existingValue.finalTime) {
       return res.status(400).json({ error: 'Poll is not scheduled' });
     }
 
     const updatedRecord = {
-      ...existingValue,
+      ...publicRecord(existingValue),
       googleEventId,
       googleCalendarId,
     };
@@ -640,8 +646,9 @@ router.delete('/:did/:rkey', requireAuth, async (req, res, next) => {
     });
 
     removePoll(did, rkey);
+    const removed = await removePollContacts(did, rkey);
 
-    res.json({ ok: true });
+    res.json({ ok: true, ...(!removed && { contactCleanupPending: true }) });
   } catch (err) {
     next(err);
   }

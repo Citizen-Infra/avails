@@ -102,7 +102,7 @@ avails has its own ATProto account (a `did:plc`, app-password auth — **not** O
 - **PDS data can be corrupted** — `normalizeResponses()` in PollView.jsx ensures every response has `slots: []` and `name: 'Unknown'` before entering React state. Never access `r.slots` or `r.name` without this normalization layer. All `setResponses` calls MUST go through `normalizeResponses`.
 - **.ics timezone handling** — `ical-generator` with a `timezone` property stamps TZID on DTSTART but doesn't convert the Date from UTC. Don't pass `timezone` — use UTC times and let calendar apps convert. The `location` field is intentionally empty — Avails doesn't know where people meet (Zoom, Meet, offline). Needs integration with conferencing tools to fill it.
 - **The .ics UID namespace is frozen and must never track the host.** `icsUidFor()` ends `@avails.citizeninfra.org`, and that is a namespace, not a deployment address. A `METHOD:CANCEL` only removes an event from a calendar when its UID matches the REQUEST already imported (RFC 5545 §3.8.4.7), so changing the right-hand side orphans every outstanding invite — silently, since nothing errors. It *was* derived from `CLIENT_URL` until 2026-08-04, so the `avails.zhgnv.com` move did exactly that; it was frozen at that moment because every event invited under the old host had already happened, making the exposure zero. **Residual gap:** an invite issued before 2026-08-04 carries `@avails.zhgnv.com` and cannot be cancelled by UID. All such events are in the past, so this is closed in practice rather than outstanding.
-- **Finalize endpoint collects emails server-side** — the PUT finalize route fetches responses from PDS to get participant names and emails, rather than relying solely on the client. Both MCP `schedule` tool and REST endpoint follow this pattern.
+- **Poll invitations** — REST and MCP use the same [private contact lookup](#private-poll-contacts).
 - **Date formatting must use local time** — never use `toISOString().slice(0, 10)` for dates. It converts to UTC which shifts dates for UTC+ timezones. Use `getFullYear()`/`getMonth()`/`getDate()` or the `formatDateLocal()` helper.
 
 ## Legacy OpenMeet compatibility
@@ -321,3 +321,16 @@ The metadata handler coalesces public record reads for 60 seconds. Indexed recor
 - **my-community** (`../my-community/`) — has avails poll banners in participation feed (store/avails.js + AvailsBanner.jsx)
 - **navidrome-jam** (`../navidrome-jam/`) — reference for Express + Railway + volume persistence patterns
 - **community-admin** (`../community-admin/`) — parent ecosystem
+
+
+## Private poll contacts
+
+The server accepts optional email at poll or response creation. Public writes and public projections strip email fields, including on ordinary record rewrites. The public poll key is the creator DID plus record key. Response contact references add the repository role (creator or service) and response key. Notification lookup requires an exact poll URI and a current response. It ignores browser-supplied recipient lists and prefers the private entry over legacy email. Slot edits cannot replace a stored address. Service edits and deletions must match the poll URI.
+
+`lib/pollContacts.js` uses a SHA-256 filename over the poll identity and AES-256-GCM with a fresh nonce per write. Authenticated data binds the format version and poll identity. The store serializes changes per poll in a single process. It syncs a mode-0600 staging file, renames it and syncs the containing directory. It never overwrites an unreadable file with an empty map. There is no distributed transaction with the PDS. Contacts are saved after the public write succeeds. If storage fails, keep the vote and tell the user, without a public fallback.
+
+Open poll files expire 180 days after the first stored contact. Finalizing sets expiry to 30 days after the meeting or finalization, whichever is later. Reopening resets the 180-day window. Reads check expiry, and startup and daily sweeps remove expired files. A guest deletion removes its contact after the response deletion. Deleting a poll removes its contact file after the record deletion. Copies in backups and already published legacy records have separate lifecycles.
+
+An organizer notification uses a durable claim before sending. This favors at most one attempt over retrying an ambiguous delivery. Claiming clears the private organizer address. Calendar invites, meeting-link changes and cancellations resolve participant addresses only on the server. Mail provider acceptance does not establish inbox delivery. These rules apply to scheduling polls. Standing availability and direct bookings have separate flows.
+
+A release requires the dedicated secret and mounted volume before enabling private mail. For a restore, use the matching key and volume snapshot, verify expiry and deletion state, and test with synthetic contacts before enabling delivery. A rollback must keep email collection disabled on builds that write addresses publicly. Never log addresses, keys, decrypted files or raw provider errors.

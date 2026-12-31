@@ -1,3 +1,4 @@
+import { publicRecord, saveGuest, claimOrganizer, removeGuest } from '../lib/pollContacts.js';
 import { Router } from 'express';
 import { sessions } from '../lib/sessionStore.js';
 import { getClient } from './auth.js';
@@ -88,12 +89,13 @@ router.post('/:did/:rkey/responses', validateResponseCreate, async (req, res, ne
     const record = {
       $type: RESPONSE_COLLECTION,
       pollUri,
-      ...req.validatedBody,
+      ...publicRecord(req.validatedBody),
       createdAt: new Date().toISOString(),
     };
 
     let createdResponseRkey = null;
-    if (isServiceConfigured()) {
+    const service = isServiceConfigured();
+    if (service) {
       const createResult = await serviceCreateRecord(RESPONSE_COLLECTION, record);
       createdResponseRkey = createResult?.uri?.split('/').pop() || null;
     } else {
@@ -106,6 +108,9 @@ router.post('/:did/:rkey/responses', validateResponseCreate, async (req, res, ne
       });
       createdResponseRkey = createResult?.uri?.split('/').pop() || null;
     }
+
+    const { email } = req.validatedBody;
+    const emailUnavailable = email && !(await saveGuest(did, rkey, service ? 'service' : 'creator', createdResponseRkey, email));
 
     // Increment response count in index and check notifyAfter threshold
     const newCount = incrementResponseCount(did, rkey);
@@ -121,11 +126,14 @@ router.post('/:did/:rkey/responses', validateResponseCreate, async (req, res, ne
       if (pollRes.ok) {
         const pollData = await pollRes.json();
         const poll = pollData.value;
-        if (poll.notifyAfter && newCount >= poll.notifyAfter && poll.creatorEmail) {
+        const organizer = poll.notifyAfter && newCount >= poll.notifyAfter
+          ? await claimOrganizer(did, rkey, poll.notifyEmail || poll.creatorEmail)
+          : null;
+        if (organizer) {
           const viewUrl = pollUrl(did, rkey);
           const plural = (n) => (n !== 1 ? 's' : '');
-          await sendEmail({
-            to: poll.creatorEmail,
+          const delivery = await sendEmail({
+            to: organizer,
             subject: `${poll.title} — ${newCount} response${plural(newCount)} received`,
             ...composeEmail({
               heading: `${poll.title} has ${newCount} response${plural(newCount)}`,
@@ -138,14 +146,15 @@ router.post('/:did/:rkey/responses', validateResponseCreate, async (req, res, ne
                 'You are receiving this because you created this poll and asked to be notified at a response count.',
             }),
           });
+          if (!delivery || delivery.error) console.warn('Organizer email was not accepted');
         }
       }
-    } catch (notifyErr) {
+    } catch {
       // Don't fail the response submission if notification fails
-      console.warn('Failed to check/send creator notification:', notifyErr.message);
+      console.warn('Failed to check/send creator notification');
     }
 
-    res.status(201).json({ ok: true, responseCount: newCount, responseRkey: createdResponseRkey });
+    res.status(201).json({ ok: true, responseCount: newCount, responseRkey: createdResponseRkey, ...(emailUnavailable && { emailUnavailable: true }) });
   } catch (err) {
     next(err);
   }
@@ -163,11 +172,15 @@ router.put('/:did/:rkey/responses/:responseRkey', validateResponseCreate, async 
     const record = {
       $type: RESPONSE_COLLECTION,
       pollUri,
-      ...req.validatedBody,
+      ...publicRecord(req.validatedBody),
       createdAt: new Date().toISOString(),
     };
 
-    if (isServiceConfigured() && await serviceGetRecord(RESPONSE_COLLECTION, responseRkey)) {
+    const service = isServiceConfigured() && await serviceGetRecord(RESPONSE_COLLECTION, responseRkey);
+    if (service && service.value.pollUri !== `at://${did}/${POLL_COLLECTION}/${rkey}`) {
+      return res.status(404).json({ error: 'Response not found' });
+    }
+    if (service) {
       await servicePutRecord(RESPONSE_COLLECTION, responseRkey, record);
     } else {
       const creatorSession = await findOauthSessionByDid(did);
@@ -190,9 +203,13 @@ router.put('/:did/:rkey/responses/:responseRkey', validateResponseCreate, async 
 // -legacy disambiguation as PUT.
 router.delete('/:did/:rkey/responses/:responseRkey', async (req, res, next) => {
   try {
-    const { did, responseRkey } = req.params;
+    const { did, rkey, responseRkey } = req.params;
 
-    if (isServiceConfigured() && await serviceGetRecord(RESPONSE_COLLECTION, responseRkey)) {
+    const service = isServiceConfigured() && await serviceGetRecord(RESPONSE_COLLECTION, responseRkey);
+    if (service && service.value.pollUri !== `at://${did}/${POLL_COLLECTION}/${rkey}`) {
+      return res.status(404).json({ error: 'Response not found' });
+    }
+    if (service) {
       await serviceDeleteRecord(RESPONSE_COLLECTION, responseRkey);
     } else {
       const creatorSession = await findOauthSessionByDid(did);
@@ -215,7 +232,8 @@ router.delete('/:did/:rkey/responses/:responseRkey', async (req, res, next) => {
       }
     }
 
-    res.json({ ok: true });
+    const removed = await removeGuest(did, rkey, service ? 'service' : 'creator', responseRkey);
+    res.json({ ok: true, ...(!removed && { contactCleanupPending: true }) });
   } catch (err) {
     next(err);
   }

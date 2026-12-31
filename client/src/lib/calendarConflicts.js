@@ -1,6 +1,6 @@
 // Keys are viewer-local wall times. Compare the actual poll intervals to
 // calendar instants, including events starting between two grid lines.
-export function calendarConflicts(events, dates, times, slotMinutes) {
+export function calendarConflicts(events, dates, times, slotMinutes, validSlots) {
   const slots = new Map()
   const entries = new Set()
   if (!events.length) return { slots, entries: [] }
@@ -10,6 +10,10 @@ export function calendarConflicts(events, dates, times, slotMinutes) {
     let previous = []
     for (const time of times) {
       const key = date + 'T' + time
+      if (validSlots && !validSlots.has(key)) {
+        previous = []
+        continue
+      }
       const start = Date.parse(key)
       const end = start + slotMinutes * 60000
       const active = sorted.filter(event => event.start < end && event.end > start)

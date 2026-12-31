@@ -433,3 +433,17 @@ describe('validateFinalize', () => {
     }
   });
 });
+
+for (const validate of [validatePollCreate, validatePollUpdate]) {
+  it(validate.name + ' rejects invalid same-day ranges', () => {
+    for (const end of ['09:00', '08:59', '25:00', '09:60']) {
+      const { req, res, next, nextCalled } = createMocks({
+        title: 'Planning', dates: ['2032-04-01'], timezone: 'UTC',
+        timeRange: { start: '09:00', end }, slotMinutes: 30,
+      });
+      validate(req, res, next);
+      assert.equal(nextCalled(), false, end);
+      assert.equal(res._status, 400);
+    }
+  });
+}

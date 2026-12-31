@@ -16,7 +16,7 @@ export default function Terms() {
 
       <main className="max-w-3xl mx-auto px-6 py-12 space-y-8">
         <h1 className="text-4xl font-bold text-foreground tracking-tight">Terms of Service</h1>
-        <p className="text-base text-foreground-secondary">Last updated: April 2, 2026</p>
+        <p className="text-base text-foreground-secondary">Last updated: December 31, 2026</p>
 
         <div className="space-y-6 text-base text-foreground leading-relaxed">
           <section className="space-y-3">
@@ -27,12 +27,12 @@ export default function Terms() {
           <section className="space-y-3">
             <h2 className="text-xl font-semibold">Your data</h2>
             <p>Polls you create are stored in your AT Protocol PDS. You own your data. Avails acts as a client that reads and writes records on your behalf with your authorization. You can revoke access at any time.</p>
-            <p>If you respond to a poll without signing in, your name and selected time slots are stored in the poll creator's PDS. If you provide an email, it is used only to send calendar invites.</p>
+            <p>Your name and selected times are public records in the Avails service repository or the organizer’s repository. Avails stores new poll email addresses privately for scheduling messages. See the <a className="underline" href="/privacy">privacy policy</a> for details.</p>
           </section>
 
           <section className="space-y-3">
             <h2 className="text-xl font-semibold">Service availability</h2>
-            <p>Avails is provided as-is. We make reasonable efforts to keep the service running but make no guarantees of uptime or availability. Since your data lives in your PDS (not on our servers), it is not lost if avails goes offline.</p>
+            <p>Avails is provided as-is. We make reasonable efforts to keep the service running but make no guarantees of uptime or availability. Public poll records can remain available through AT Protocol if Avails goes offline. Private email notifications depend on the Avails service.</p>
           </section>
 
           <section className="space-y-3">

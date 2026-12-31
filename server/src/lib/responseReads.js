@@ -1,20 +1,9 @@
+import { timeToMinutes } from './pollTime.js';
 import { isServiceConfigured, getServiceIdentity } from './serviceSession.js';
 
 const RESPONSE_COLLECTION = 'chat.avails.scheduling.response';
 const MAX_PAGES = 20; // 20 * 100 = 2000 records; warn if exceeded rather than truncate silently
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_RE = /^(\d{2}):(\d{2})$/;
-
-function timeToMinutes(value, { allowEndOfDay = false } = {}) {
-  const match = typeof value === 'string' ? TIME_RE.exec(value) : null;
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (minutes > 59 || hours > 24 || (hours === 24 && (!allowEndOfDay || minutes !== 0))) {
-    return null;
-  }
-  return hours * 60 + minutes;
-}
 
 /**
  * Build the exact creator-timezone slot keys represented by a poll's current
@@ -78,7 +67,7 @@ async function resolvePds(did) {
 
 // Page listRecords on `repo`@`pds` for the response collection, keeping records
 // whose pollUri belongs to `rkey`. Public/unauthenticated.
-async function pagedResponses(pds, repo, rkey, home) {
+async function pagedResponses(pds, repo, creatorDid, rkey, home) {
   const out = [];
   let cursor;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -87,7 +76,7 @@ async function pagedResponses(pds, repo, rkey, home) {
     if (!res.ok) break;                       // a down repo yields no rows, never throws a read
     const data = await res.json();
     for (const r of data.records || []) {
-      if (r.value?.pollUri && r.value.pollUri.endsWith(`/${rkey}`)) {
+      if (r.value?.pollUri === `at://${creatorDid}/chat.avails.scheduling.poll/${rkey}`) {
         out.push({ ...r.value, uri: r.uri, cid: r.cid, home });
       }
     }
@@ -104,14 +93,14 @@ export async function fetchPollResponses(creatorDid, rkey, poll) {
   const results = [];
   try {
     const creatorPds = await resolvePds(creatorDid);
-    results.push(...await pagedResponses(creatorPds, creatorDid, rkey, 'creator'));
+    results.push(...await pagedResponses(creatorPds, creatorDid, creatorDid, rkey, 'creator'));
   } catch (err) {
     console.warn(`[responseReads] creator repo read failed for ${creatorDid}:`, err.message);
   }
   if (isServiceConfigured()) {
     try {
       const { did, pds } = await getServiceIdentity();
-      results.push(...await pagedResponses(pds, did, rkey, 'service'));
+      results.push(...await pagedResponses(pds, did, creatorDid, rkey, 'service'));
     } catch (err) {
       console.warn('[responseReads] service repo read failed:', err.message);
     }

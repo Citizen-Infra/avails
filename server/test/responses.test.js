@@ -55,7 +55,7 @@ mock.module('../src/lib/serviceSession.js', {
     serviceCreateRecord: async (collection, record) => { serviceCalls.push({ op: 'create', collection, record }); return { uri: 'at://did:plc:svc/chat.avails.scheduling.response/svc123' }; },
     servicePutRecord: async (collection, rkey, record) => { serviceCalls.push({ op: 'put', rkey, record }); },
     serviceDeleteRecord: async (collection, rkey) => { serviceCalls.push({ op: 'delete', rkey }); },
-    serviceGetRecord: async (collection, rkey) => (serviceHas.has(rkey) ? { uri: `at://did:plc:svc/c/${rkey}`, value: {} } : null),
+    serviceGetRecord: async (collection, rkey) => (serviceHas.has(rkey) ? { uri: `at://did:plc:svc/c/${rkey}`, value: { pollUri: 'at://did:plc:testcreator/chat.avails.scheduling.poll/poll123' } } : null),
   },
 });
 
