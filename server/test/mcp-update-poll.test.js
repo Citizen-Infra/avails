@@ -66,3 +66,12 @@ describe('MCP update_poll community parity', () => {
     assert.equal(listByCommunity('sen-response-group')[0].responseCount, 3);
   });
 });
+
+it('rejects empty poll intervals before MCP writes or reads', async () => {
+  globalThis.fetch = async () => { throw new Error('Unexpected network access'); };
+  for (const name of ['create_poll', 'update_poll']) {
+    await assert.rejects(callTool(name, {
+      rkey, timeRange: { start: '18:00', end: '09:00' },
+    }, { did, oauthSession: {} }), /later than/);
+  }
+});

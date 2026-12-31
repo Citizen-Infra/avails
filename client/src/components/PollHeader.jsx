@@ -1,3 +1,4 @@
+import { useLocation, useNavigationType } from 'react-router'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -11,6 +12,16 @@ import { descriptionLinks } from '@/lib/descriptionLinks'
 
 export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onDeleteClick, onScheduleClick, onUnscheduleClick, schedulingMode, submitted, responseRkey, onEditResponse, onDeleteResponse, showCalendarConnect, onConnectGoogleCalendar, connectingCalendar }) {
   const [copied, setCopied] = useState(false)
+
+  const location = useLocation()
+  const navigation = useNavigationType()
+  const created = isCreator && navigation === 'PUSH' && location.state?.createdPoll && !poll.finalTime
+  const heading = useRef(null)
+  useEffect(() => {
+    if (!created) return
+    heading.current?.focus({ preventScroll: true })
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [created])
 
   const scheduleButton = useRef(null)
   const wasScheduling = useRef(false)
@@ -27,12 +38,17 @@ export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onD
   }
 
   const isOpen = !poll.finalTime
+  const copyButton = (
+    <Button variant="outline" onClick={copyLink} className="border-input text-foreground-secondary hover:bg-muted">
+      {copied ? 'Copied!' : 'Copy link'}
+    </Button>
+  )
 
   return (
     <div className="space-y-4">
       {/* Title + badges */}
       <div className="flex flex-wrap items-start gap-3">
-        <h1 className="font-bold tracking-tight text-foreground flex-1 min-w-[min(100%,18rem)]">
+        <h1 ref={heading} tabIndex={-1} aria-describedby={created ? 'poll-created' : undefined} className="font-bold tracking-tight text-foreground flex-1 min-w-[min(100%,18rem)]">
           {poll.title}
         </h1>
         <div className="flex items-center gap-2 shrink-0 mt-1.5">
@@ -48,6 +64,16 @@ export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onD
           </span>
         </div>
       </div>
+
+      {created && (
+        <div className="flex items-center gap-3 flex-wrap">
+          <p id="poll-created" className="text-base text-success">Poll created. Share it with your group.</p>
+          {copyButton}
+          {location.state.emailUnavailable && (
+            <p role="alert" className="text-warning">Notification email could not be enabled. Check this poll for new responses.</p>
+          )}
+        </div>
+      )}
 
       {/* Description */}
       {poll.description && (
@@ -74,9 +100,7 @@ export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onD
             Schedule meeting
           </Button>
         )}
-        <Button variant="outline" onClick={copyLink} className="border-input text-foreground-secondary hover:bg-muted">
-          {copied ? 'Copied!' : 'Copy link'}
-        </Button>
+        {!created && copyButton}
         {showCalendarConnect && (
           <Button
             variant="outline"

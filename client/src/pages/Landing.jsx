@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router'
 import { pollPath } from '@/lib/pollPath'
 import AuthButton from '@/components/AuthButton'
 import Logo from '@/components/Logo'
@@ -49,6 +50,7 @@ function PollCard({ poll }) {
 }
 
 export default function Landing() {
+  const location = useLocation()
   const [session, setSession] = useState(null)
   const [loading, setLoading] = useState(true)
   const [polls, setPolls] = useState([])
@@ -96,6 +98,9 @@ export default function Landing() {
 
       {/* Main */}
       <main className="max-w-4xl mx-auto px-6">
+        {location.state?.contactCleanupPending && (
+          <p role="alert" className="py-4 text-warning">Poll deleted. Private email cleanup could not be confirmed.</p>
+        )}
         {loading ? (
           <div className="flex justify-center py-32">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-foreground border-t-transparent" />

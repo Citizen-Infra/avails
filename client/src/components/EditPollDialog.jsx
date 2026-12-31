@@ -59,6 +59,11 @@ export default function EditPollDialog({ open, onOpenChange, poll, did, rkey, on
       return
     }
 
+    if (!earliestTime || !latestTime || latestTime <= earliestTime) {
+      setError('Latest time must be later than earliest time on the same day.')
+      return
+    }
+
     setSaving(true)
     const sortedDates = selectedDates.slice().sort((a, b) => a - b).map(formatDateLocal)
     try {
@@ -199,7 +204,7 @@ export default function EditPollDialog({ open, onOpenChange, poll, did, rkey, on
           </label>
 
           {error && (
-            <p className="text-sm text-destructive">{error}</p>
+            <p role="alert" className="text-sm text-destructive">{error}</p>
           )}
         </div>
 

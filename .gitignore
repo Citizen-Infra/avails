@@ -9,3 +9,6 @@ src/lexicons/
 
 # Process notes are private; they live in the CIBC brain
 docs/process-notes.md
+
+# Private, encrypted poll contact files and atomic write staging
+poll-contacts/

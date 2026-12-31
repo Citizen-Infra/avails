@@ -1,3 +1,5 @@
+import { acceptedCount, publicRecord, saveOrganizer, recipients, removePollContacts, validAddress } from '../lib/pollContacts.js';
+import { pollRangeError } from '../lib/pollTime.js';
 import { pollSlug, indexPoll, updatePollStatus, updatePollCommunity, updatePollPublished, listByCommunity, removePoll } from '../lib/pollIndex.js';
 import { generateIcs } from '../lib/ical.js';
 import { callBookingStore, callBookingResult, bookStandingCall } from '../lib/callBookings.js';
@@ -158,7 +160,7 @@ const TOOL_DEFINITIONS = [
         },
         notifyEmail: {
           type: 'string',
-          description: 'Optional: email address for notifications',
+          description: 'Optional private address for one threshold notification. Set notifyAfter as well. Do not include addresses in public text.',
         },
         hideResponsesUntilSubmit: {
           type: 'boolean',
@@ -434,10 +436,10 @@ async function getPoll({ did, rkey }) {
   const bestSlots = computeBestSlots(responses);
 
   return JSON.stringify({
-    poll: poll.value,
+    poll: publicRecord(poll.value),
     uri: poll.uri,
     cid: poll.cid,
-    responses,
+    responses: responses.map(publicRecord),
     bestSlots,
     url: pollUrl(did, rkey),
   });
@@ -456,7 +458,13 @@ async function createPoll(args, authContext) {
   if (!authContext.oauthSession) throw new Error('AUTH_REQUIRED');
 
   const { title, dates, timeRange, slotMinutes, timezone, description, community, notifyAfter, notifyEmail, hideResponsesUntilSubmit } = args;
+  const rangeError = pollRangeError(timeRange);
+  if (rangeError) throw new Error(rangeError);
 
+  if ((notifyEmail || notifyAfter !== undefined) && (!Number.isSafeInteger(notifyAfter) || notifyAfter < 1)) {
+    throw new Error('Enter a positive whole response count for notifications.');
+  }
+  if (notifyEmail && !validAddress(notifyEmail)) throw new Error('Enter one valid notification email address.');
   const record = {
     $type: POLL_COLLECTION,
     title,
@@ -467,7 +475,6 @@ async function createPoll(args, authContext) {
     ...(description !== undefined && { description }),
     ...(community !== undefined && { community }),
     ...(notifyAfter !== undefined && { notifyAfter }),
-    ...(notifyEmail !== undefined && { notifyEmail }),
     ...(hideResponsesUntilSubmit === true && { hideResponsesUntilSubmit: true }),
     createdAt: new Date().toISOString(),
     status: 'open',
@@ -481,6 +488,7 @@ async function createPoll(args, authContext) {
 
   const rkey = result.uri.split('/').pop();
 
+  const emailUnavailable = notifyEmail && !(await saveOrganizer(authContext.did, rkey, notifyEmail));
   indexPoll(authContext.did, rkey, {
     title: record.title,
     community: record.community,
@@ -490,6 +498,7 @@ async function createPoll(args, authContext) {
   });
 
   return JSON.stringify({
+    ...(emailUnavailable && { emailUnavailable: true }),
     uri: result.uri,
     cid: result.cid,
     rkey,
@@ -503,6 +512,8 @@ async function updatePoll(args, authContext) {
   if (!authContext.oauthSession) throw new Error('AUTH_REQUIRED');
 
   const { rkey, title, description, dates, timeRange, slotMinutes, hideResponsesUntilSubmit, community } = args;
+  const rangeError = timeRange !== undefined && pollRangeError(timeRange);
+  if (rangeError) throw new Error(rangeError);
   if (!rkey) throw new Error('rkey is required');
 
   const did = authContext.did;
@@ -519,7 +530,7 @@ async function updatePoll(args, authContext) {
   }
 
   const updatedRecord = {
-    ...existingData.value,
+    ...publicRecord(existingData.value),
     ...(title !== undefined && { title: title.trim() }),
     ...(description !== undefined && { description: description.trim() }),
     ...(dates !== undefined && { dates }),
@@ -602,9 +613,11 @@ async function deletePoll(args, authContext) {
   });
 
   removePoll(did, rkey);
+  const removed = await removePollContacts(did, rkey);
 
   return JSON.stringify({
     ok: true,
+    ...(!removed && { contactCleanupPending: true }),
     deleted: { did, rkey, title: existing.value?.title || null },
   });
 }
@@ -629,7 +642,7 @@ async function listMyPolls(_args, authContext) {
       cid: r.cid,
       rkey: r.uri.split('/').pop(),
       did,
-      ...r.value,
+      ...publicRecord(r.value),
     }))
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
@@ -659,7 +672,7 @@ async function schedule({ did, rkey, finalTime, finalDuration, meetingUrl }, aut
   const existingData = await getRes.json();
 
   const updatedRecord = {
-    ...existingData.value,
+    ...publicRecord(existingData.value),
     finalTime,
     finalDuration,
     status: 'finalized',
@@ -682,70 +695,55 @@ async function schedule({ did, rkey, finalTime, finalDuration, meetingUrl }, aut
 
   updatePollStatus(did, rkey, 'finalized');
 
-  // Fetch all responses to find participant emails
-  const responsesRes = await fetch(
-    `${pds}/xrpc/com.atproto.repo.listRecords?repo=${encodeURIComponent(did)}&collection=${encodeURIComponent(RESPONSE_COLLECTION)}&limit=100`
-  );
+  const responses = await fetchPollResponses(did, rkey, updatedRecord);
+  const { emails: uniqueEmails, emailUnavailable } = await recipients(did, rkey, responses, finalTime);
   let emailsSent = 0;
-  if (responsesRes.ok) {
-    const data = await responsesRes.json();
-    const responses = (data.records || [])
-      .filter((r) => r.value?.pollUri && r.value.pollUri.includes(`/${rkey}`))
-      .map((r) => r.value);
+  const url = pollUrl(did, rkey);
+  const participants = responses.filter((r) => r.name).map((r) => r.name);
+  const icsContent = generateIcs({ poll: updatedRecord, pollUrl: url, did, rkey, participants });
+  const icsBase64 = Buffer.from(icsContent).toString('base64');
 
-    const url = pollUrl(did, rkey);
-    const participants = responses.filter((r) => r.name).map((r) => r.name);
-    const icsContent = generateIcs({ poll: updatedRecord, pollUrl: url, did, rkey, participants });
-    const icsBase64 = Buffer.from(icsContent).toString('base64');
-
-    const emailAddresses = responses
-      .filter((r) => r.email && typeof r.email === 'string')
-      .map((r) => r.email);
-
-    // Deduplicate
-    const uniqueEmails = [...new Set(emailAddresses)];
-
-    if (uniqueEmails.length > 0) {
-      const whenStr = new Date(updatedRecord.finalTime).toLocaleString('en-US', {
-        dateStyle: 'full',
-        timeStyle: 'short',
-        timeZone: updatedRecord.timezone || 'UTC',
-      });
-      // Same message as the REST finalize path in routes/polls.js. If one
-      // changes, change both.
-      const composed = composeEmail({
-        heading: `${updatedRecord.title} is scheduled`,
-        paragraphs: [
-          `${whenStr}, for ${updatedRecord.finalDuration} minutes.`,
-          updatedRecord.description,
-          participants.length > 0 ? `Who answered the poll: ${participants.join(', ')}.` : null,
-          'A calendar invite is attached, so this should appear in your calendar automatically.',
-        ],
-        action: { label: 'View the poll', url },
-        footer:
-          'You are receiving this because you answered this poll or were added to its notification list. No action is needed.',
-      });
-      const results = await Promise.allSettled(
-        uniqueEmails.map((email) =>
-          sendEmail({
-            to: email,
-            subject: `${updatedRecord.title} — time confirmed`,
-            ...composed,
-            attachments: [
-              {
-                filename: 'invite.ics',
-                content: icsBase64,
-              },
-            ],
-          })
-        )
-      );
-      emailsSent = results.filter((r) => r.status === 'fulfilled').length;
-    }
+  if (uniqueEmails.length > 0) {
+    const whenStr = new Date(updatedRecord.finalTime).toLocaleString('en-US', {
+      dateStyle: 'full',
+      timeStyle: 'short',
+      timeZone: updatedRecord.timezone || 'UTC',
+    });
+    // Same message as the REST finalize path in routes/polls.js. If one
+    // changes, change both.
+    const composed = composeEmail({
+      heading: `${updatedRecord.title} is scheduled`,
+      paragraphs: [
+        `${whenStr}, for ${updatedRecord.finalDuration} minutes.`,
+        updatedRecord.description,
+        participants.length > 0 ? `Who answered the poll: ${participants.join(', ')}.` : null,
+        'A calendar invite is attached, so this should appear in your calendar automatically.',
+      ],
+      action: { label: 'View the poll', url },
+      footer:
+        'You are receiving this because you answered this poll or were added to its notification list. No action is needed.',
+    });
+    const results = await Promise.allSettled(
+      uniqueEmails.map((email) =>
+        sendEmail({
+          to: email,
+          subject: `${updatedRecord.title} — time confirmed`,
+          ...composed,
+          attachments: [
+            {
+              filename: 'invite.ics',
+              content: icsBase64,
+            },
+          ],
+        })
+      )
+    );
+    emailsSent = acceptedCount(results);
   }
 
   return JSON.stringify({
     scheduled: true,
+    emailUnavailable: emailUnavailable || emailsSent < uniqueEmails.length || undefined,
     finalTime,
     finalDuration,
     emailsSent,
@@ -882,7 +880,7 @@ export async function publishToCommunityFeed({ did, rkey, published }, authConte
   await assertMembership(authContext.did, community);
 
   const publishedAt = published === false ? null : new Date().toISOString();
-  const updatedRecord = { ...existing.value };
+  const updatedRecord = { ...publicRecord(existing.value) };
   if (publishedAt) updatedRecord.communityFeedPublishedAt = publishedAt;
   else delete updatedRecord.communityFeedPublishedAt;
 

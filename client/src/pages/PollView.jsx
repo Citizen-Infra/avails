@@ -12,7 +12,7 @@ import {
   deleteEvent,
   GOOGLE_SCOPES,
 } from '@/lib/googleCalendar'
-import { convertPollTimesToViewer, convertSlotsToViewer, convertSlotsToCreator, getViewerTimezone, needsConversion } from '@/lib/timezone'
+import { convertPollTimesToViewer, getViewerTimezone } from '@/lib/timezone'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import AvailGrid from '@/components/AvailGrid'
@@ -69,6 +69,11 @@ function Poll({ did, rkey }) {
   const shareUrl = window.location.origin + pollPath({ did, rkey, slug })
 
   const [poll, setPoll] = useState(null)
+  const converted = useMemo(() => {
+    if (!poll) return null
+    const range = poll.timeRange || { start: poll.earliestTime || '09:00', end: poll.latestTime || '17:00' }
+    return convertPollTimesToViewer(poll.dates || [], range, poll.timezone, poll.slotMinutes || poll.slotDuration || 30)
+  }, [poll])
   const [responses, setResponses] = useState([])
   const [session, setSession] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -81,7 +86,10 @@ function Poll({ did, rkey }) {
     try {
       for (const key of storageKeys) {
         const raw = localStorage.getItem(key)
-        if (raw) return JSON.parse(raw)
+        if (raw) {
+          const { responseRkey, name, did } = JSON.parse(raw)
+          return { responseRkey, name, did }
+        }
       }
       return null
     } catch {
@@ -91,16 +99,19 @@ function Poll({ did, rkey }) {
 
   const [participant, setParticipant] = useState(
     savedResponse?.name
-      ? { name: savedResponse.name, email: savedResponse.email || '', did: savedResponse.did }
+      ? { name: savedResponse.name, did: savedResponse.did }
       : null
   )
+  const [beforeEdit, setBeforeEdit] = useState(null)
   const [mySlots, setMySlots] = useState(new Set())
   const [submitted, setSubmitted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [emailWarning, setEmailWarning] = useState(null)
   const [submitError, setSubmitError] = useState(null)
   const [editing, setEditing] = useState(false)
   const [responseRkey, setResponseRkey] = useState(savedResponse?.responseRkey || null)
 
+  const [pinnedName, setPinnedName] = useState(null)
   const [focusedName, setFocusedName] = useState(null)
   const [hoverSlot, setHoverSlot] = useState(null)
   const [datePage, setDatePage] = useState(0)
@@ -217,7 +228,6 @@ function Poll({ did, rkey }) {
     if (session?.did && session?.handle && !participant && !submitted) {
       setParticipant({
         name: session.handle,
-        email: '',
         did: session.did,
       })
 
@@ -231,13 +241,13 @@ function Poll({ did, rkey }) {
         const rk = myResponse.uri?.split('/').pop()
         if (rk) {
           setResponseRkey(rk)
-          const viewerSlots = convertSlotsToViewer(myResponse.slots, poll?.timezone)
+          const viewerSlots = converted.toViewer(myResponse.slots)
           setMySlots(new Set(viewerSlots))
           setSubmitted(true)
         }
       }
     }
-  }, [session, responses, participant, submitted])
+  }, [session, responses, participant, submitted, converted])
 
   // Restore prior submission (guest OR signed-in) by matching the localStorage
   // rkey against the loaded responses. This is authoritative — if the rkey
@@ -251,11 +261,11 @@ function Poll({ did, rkey }) {
     if (!responseRkey || submitted || editing || responses.length === 0) return
     const mine = responses.find(r => r.uri?.split('/').pop() === responseRkey)
     if (mine) {
-      const viewerSlots = convertSlotsToViewer(mine.slots, poll?.timezone)
+      const viewerSlots = converted.toViewer(mine.slots)
       setMySlots(new Set(viewerSlots))
       setSubmitted(true)
       if (!participant) {
-        setParticipant({ name: mine.name, email: '', did: mine.did })
+        setParticipant({ name: mine.name, did: mine.did })
       }
     } else {
       // Stale rkey — response was deleted server-side or the PDS lost it.
@@ -263,28 +273,21 @@ function Poll({ did, rkey }) {
       storageKeys.forEach(key => localStorage.removeItem(key))
       setResponseRkey(null)
     }
-  }, [responseRkey, responses, submitted, editing, participant, poll?.timezone, storageKeys])
+  }, [responseRkey, responses, submitted, editing, participant, converted, storageKeys])
 
   // Compute which grid slots fall within the scheduled time
   // Must be before early returns to maintain stable hook order
   const scheduledSlots = useMemo(() => {
     if (!poll?.finalTime || !poll?.finalDuration) return EMPTY_SET
-    const slotMins = poll.slotMinutes || poll.slotDuration || 30
-    const start = new Date(poll.finalTime)
-    const end = new Date(start.getTime() + poll.finalDuration * 60 * 1000)
+    const start = Date.parse(poll.finalTime)
+    const end = start + poll.finalDuration * 60000
     const slots = new Set()
-    let cursor = new Date(start)
-    while (cursor < end) {
-      const y = cursor.getFullYear()
-      const m = String(cursor.getMonth() + 1).padStart(2, '0')
-      const d = String(cursor.getDate()).padStart(2, '0')
-      const hh = String(cursor.getHours()).padStart(2, '0')
-      const mm = String(cursor.getMinutes()).padStart(2, '0')
-      slots.add(`${y}-${m}-${d}T${hh}:${mm}`)
-      cursor = new Date(cursor.getTime() + slotMins * 60 * 1000)
+    for (const key of converted.byViewer.keys()) {
+      const instant = Date.parse(key)
+      if (instant >= start && instant < end) slots.add(key)
     }
     return slots
-  }, [poll?.finalTime, poll?.finalDuration, poll?.slotMinutes, poll?.slotDuration])
+  }, [poll, converted])
 
   // Auto-dismiss the post-submit confirmation after a few seconds
   useEffect(() => {
@@ -293,15 +296,11 @@ function Poll({ did, rkey }) {
     return () => clearTimeout(t)
   }, [justSubmitted])
 
-  async function handleGuestSubmit(guestInfo) {
-    setParticipant(guestInfo)
-    setShowGuestModal(false)
-    await doSubmit(guestInfo)
-  }
-
-  async function handleSubmit() {
-    if (!participant || mySlots.size === 0) return
-    await doSubmit(participant)
+  function handleSave() {
+    if (editing) return handleUpdate()
+    if (participant) return doSubmit(participant)
+    setSubmitError(null)
+    setShowGuestModal(true)
   }
 
   async function doSubmit(info) {
@@ -310,13 +309,17 @@ function Poll({ did, rkey }) {
     setSubmitError(null)
     try {
       // Convert viewer's local slot keys to creator's timezone for storage
-      const creatorSlots = convertSlotsToCreator(mySlots, poll?.timezone)
+      const creatorSlots = converted.toCreator(mySlots)
+      if (creatorSlots.length !== mySlots.size) throw new Error('The poll times changed. Reload and check your selection.')
       const result = await submitResponse(did, rkey, {
         name: info.name,
         email: info.email,
         slots: creatorSlots,
         ...(info.did && { did: info.did }),
       })
+      setParticipant({ name: info.name, did: info.did })
+      setEmailWarning(result.emailUnavailable ? 'Your availability was saved. Email invitations could not be enabled. Check this link for the final time.' : null)
+      setShowGuestModal(false)
       if (result.responseRkey) {
         setResponseRkey(result.responseRkey)
         try {
@@ -325,7 +328,6 @@ function Poll({ did, rkey }) {
             JSON.stringify({
               responseRkey: result.responseRkey,
               name: info.name,
-              email: info.email || '',
               did: info.did,
             })
           )
@@ -348,13 +350,14 @@ function Poll({ did, rkey }) {
     setSubmitting(true)
     setSubmitError(null)
     try {
-      const creatorSlots = convertSlotsToCreator(mySlots, poll?.timezone)
+      const creatorSlots = converted.toCreator(mySlots)
+      if (creatorSlots.length !== mySlots.size) throw new Error('The poll times changed. Reload and check your selection.')
       await updateResponse(did, rkey, responseRkey, {
         name: participant.name,
-        email: participant.email,
         slots: creatorSlots,
         ...(participant.did && { did: participant.did }),
       })
+      setBeforeEdit(null)
       setEditing(false)
       setSubmitted(true)
       // Refresh responses
@@ -367,21 +370,27 @@ function Poll({ did, rkey }) {
     }
   }
 
+  // mySlots already contains the saved response. Keep that exact selection
+  // for Cancel, including when two guests have the same display name.
   function handleStartEdit() {
-    // Load existing slots into the grid for editing (convert from creator's TZ to viewer's TZ).
-    // Match by DID first (robust to handle changes), then fall back to name.
-    if (participant) {
-      const existing = responses.find(r =>
-        (participant.did && r.did === participant.did) ||
-        r.name === participant.name
-      )
-      if (existing) {
-        const viewerSlots = convertSlotsToViewer(existing.slots, poll?.timezone)
-        setMySlots(new Set(viewerSlots))
-      }
-    }
+    setBeforeEdit(mySlots)
+    setSubmitError(null)
     setEditing(true)
     setSubmitted(false)
+  }
+
+  function cancelEdit() {
+    setMySlots(beforeEdit)
+    setBeforeEdit(null)
+    setSubmitError(null)
+    setEditing(false)
+    setSubmitted(true)
+  }
+
+  function changeSlots(next) {
+    setFocusedName(null)
+    setPinnedName(null)
+    setMySlots(next)
   }
 
   function handleDeleteResponse() {
@@ -392,7 +401,8 @@ function Poll({ did, rkey }) {
   // Actual deletion — runs from the dialog's confirm. Throwing surfaces the
   // error inline in the dialog rather than leaving it silent.
   async function confirmDeleteResponse() {
-    await deleteResponse(did, rkey, responseRkey)
+    const result = await deleteResponse(did, rkey, responseRkey)
+    setEmailWarning(result.contactCleanupPending ? 'Response deleted. Private email cleanup could not be confirmed.' : null)
     setResponseRkey(null)
     setMySlots(new Set())
     setSubmitted(false)
@@ -446,13 +456,13 @@ function Poll({ did, rkey }) {
       const mins = poll.slotMinutes || poll.slotDuration || 30
       const finalTime = new Date(schedulingSlots[0]).toISOString()
       const finalDuration = schedulingSlots.length * mins
-      const notifyEmails = [...new Set(responses.filter(r => r.email).map(r => r.email))]
 
       // 1) PDS finalize + .ics emails. Source of truth. The meeting link rides
       // along so the FIRST invite already carries it — adding one afterwards
       // costs everyone a second email.
       const link = meetingUrlDraft.trim()
-      await finalizePoll(did, rkey, finalTime, finalDuration, notifyEmails, link || undefined)
+      const delivery = await finalizePoll(did, rkey, finalTime, finalDuration, link || undefined)
+      setEmailWarning(delivery.emailUnavailable ? 'Meeting scheduled. Some invitations may not have been sent.' : null)
       setSchedulingMode(false)
       setSchedulingSlots([])
       setMeetingUrlDraft('')
@@ -479,7 +489,8 @@ function Poll({ did, rkey }) {
     setMeetingUrlSaving(true)
     setMeetingUrlError(null)
     try {
-      await setMeetingLink(did, rkey, meetingUrlDraft.trim())
+      const delivery = await setMeetingLink(did, rkey, meetingUrlDraft.trim())
+      setEmailWarning(delivery.emailUnavailable ? 'Link saved. Some participants may not have received the update.' : null)
       setEditingMeetingUrl(false)
       fetchData()
     } catch (err) {
@@ -533,7 +544,8 @@ function Poll({ did, rkey }) {
     const googleEventId = poll?.googleEventId
     const googleCalendarId = poll?.googleCalendarId
 
-    await unfinalizePoll(did, rkey)
+    const delivery = await unfinalizePoll(did, rkey)
+    setEmailWarning(delivery.emailUnavailable ? 'Schedule cleared. Some participants may not have received the cancellation.' : null)
 
     // Best-effort: remove the Google Calendar event. Failure here doesn't roll back the unschedule.
     if (googleEventId && googleCalendarId) {
@@ -622,17 +634,10 @@ function Poll({ did, rkey }) {
   const isCreator = session?.did === did
   const feedIsPublished = feedPublished === null ? !!poll.communityFeedPublishedAt : feedPublished
   const communityName = communities.find(c => c.id === poll.community)?.name || poll.community
-  const creatorTz = poll.timezone
-  const showTzNotice = needsConversion(creatorTz)
-
-  // Convert poll times and responses to viewer's timezone
-  const rawTimeRange = poll.timeRange || (poll.earliestTime ? { start: poll.earliestTime, end: poll.latestTime } : { start: '09:00', end: '17:00' })
-  const converted = convertPollTimesToViewer(poll.dates || [], rawTimeRange, creatorTz)
-
   // Convert response slot keys to viewer's timezone
   const viewerResponses = responses.map(r => ({
     ...r,
-    slots: convertSlotsToViewer(r.slots, creatorTz),
+    slots: converted.toViewer(r.slots),
   }))
 
   // Hide others' responses from the grid until the viewer submits their own,
@@ -645,7 +650,8 @@ function Poll({ did, rkey }) {
     page: datePage,
     setPage: setDatePage,
     dates: converted.dates,
-    timeRange: converted.timeRange,
+    times: converted.times,
+    validSlots: converted.byViewer,
     slotMinutes: poll.slotMinutes || poll.slotDuration || 30,
     responses: gridResponses,
     calendarEvents,
@@ -691,8 +697,14 @@ function Poll({ did, rkey }) {
           connectingCalendar={connectingCalendar}
         />
 
+        {emailWarning && (
+          <p role="alert" className="rounded-lg bg-warning-muted border border-warning-border px-4 py-3 text-warning">
+            {emailWarning}
+          </p>
+        )}
+
         {/* Transient post-submit confirmation for the responder */}
-        {justSubmitted && (
+        {justSubmitted && !emailWarning && (
           <div className="rounded-lg bg-success-muted border border-success-border px-4 py-3 text-success flex items-center gap-2.5">
             <svg width="18" height="18" viewBox="0 0 16 16" fill="none" className="shrink-0">
               <path d="M3 8.5L6.5 12L13 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
@@ -924,7 +936,7 @@ function Poll({ did, rkey }) {
                       className="avails-mine-key inline-block w-5 h-5 rounded bg-card shrink-0"
                     />
                     <span>
-                      {session?.did
+                      {editing ? 'Select a time, or cancel and choose Delete to withdraw your response.' : session?.did
                         ? 'Tap or drag on the grid to mark times you\u2019re available'
                         : 'Tap or drag to mark your availability, then save to share with the group'
                       }
@@ -940,12 +952,18 @@ function Poll({ did, rkey }) {
               </div>
             )}
 
-            {schedulingMode ? (
+            {converted.times.some(time => time.length > 5) && (
+              <p className="text-sm text-foreground-secondary">② marks the second occurrence of a time when clocks turn back.</p>
+            )}
+            {!converted.times.length ? (
+              <p role="alert">This poll has no available time slots. Ask the organizer to check the dates and time range.</p>
+            ) : schedulingMode ? (
               <SchedulingGrid
                 page={datePage}
                 setPage={setDatePage}
                 dates={gridProps.dates}
-                timeRange={gridProps.timeRange}
+                times={gridProps.times}
+                validSlots={gridProps.validSlots}
                 slotMinutes={gridProps.slotMinutes}
                 responses={viewerResponses}
                 calendarEvents={calendarEvents}
@@ -970,7 +988,7 @@ function Poll({ did, rkey }) {
                 {...gridProps}
                 mySlots={mySlots}
                 myResponseRkey={responseRkey}
-                onSlotsChange={setMySlots}
+                onSlotsChange={changeSlots}
                 readOnly={readOnly(isOpen, submitted, editing)}
                 onHoverSlot={setHoverSlot}
               />
@@ -982,32 +1000,34 @@ function Poll({ did, rkey }) {
           {/* Sidebar */}
           <aside className="space-y-4">
             {/* Save card — desktop only (mobile gets sticky bar below) */}
-            {showResponseControls && mySlots.size > 0 && (
+            {showResponseControls && (editing || mySlots.size > 0) && (
               <div className="hidden lg:block rounded-sm bg-primary p-4 text-primary-foreground space-y-3">
                 <p className="text-sm font-medium">{mySlots.size} slot{mySlots.size !== 1 ? 's' : ''} selected</p>
                 <Button
-                  onClick={editing ? handleUpdate : (participant ? handleSubmit : () => setShowGuestModal(true))}
-                  disabled={submitting}
+                  onClick={handleSave}
+                  disabled={submitting || !mySlots.size}
                   className="w-full py-2.5 bg-card text-primary font-semibold text-base hover:bg-card/90"
                 >
                   {submitting ? 'Saving...' : editing ? 'Save changes' : 'Save availability'}
                 </Button>
                 {editing && (
                   <button
-                    onClick={() => { setEditing(false); setSubmitted(true) }}
+                    onClick={cancelEdit}
                     disabled={submitting}
                     className="w-full text-sm text-primary-foreground hover:underline underline-offset-2"
                   >
                     Cancel
                   </button>
                 )}
-                {submitError && <p className="text-sm text-primary-foreground">{submitError}</p>}
+                {submitError && !showGuestModal && <p className="text-sm text-primary-foreground">{submitError}</p>}
               </div>
             )}
 
             <ResponsePanel
               responses={gridResponses}
               focusedName={focusedName}
+              pinned={pinnedName}
+              setPinned={setPinnedName}
               onFocus={setFocusedName}
               hoverSlot={hoverSlot}
               hiddenUntilSubmit={hideOthers}
@@ -1050,13 +1070,18 @@ function Poll({ did, rkey }) {
 
       <GuestModal
         open={showGuestModal}
-        onOpenChange={setShowGuestModal}
-        onSubmit={handleGuestSubmit}
+        onOpenChange={open => {
+          if (submitting) return
+          setSubmitError(null)
+          setShowGuestModal(open)
+        }}
+        error={submitError}
+        onSubmit={doSubmit}
         submitting={submitting}
       />
 
       {/* Mobile sticky save bar */}
-      {showResponseControls && mySlots.size > 0 && (
+      {showResponseControls && (editing || mySlots.size > 0) && (
         <div className="avails-save-bar fixed bottom-0 left-0 right-0 z-50 lg:hidden bg-primary px-4 py-3" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm font-medium text-primary-foreground">
@@ -1064,21 +1089,21 @@ function Poll({ did, rkey }) {
             </p>
             <div className="flex items-center gap-2">
               {editing && (
-                <Button variant="ghost" size="sm" onClick={() => { setEditing(false); setSubmitted(true) }} disabled={submitting}
+                <Button variant="ghost" size="sm" onClick={cancelEdit} disabled={submitting}
                   className="text-primary-foreground hover:underline hover:bg-card/10">
                   Cancel
                 </Button>
               )}
               <Button
-                onClick={editing ? handleUpdate : (participant ? handleSubmit : () => setShowGuestModal(true))}
-                disabled={submitting}
+                onClick={handleSave}
+                disabled={submitting || !mySlots.size}
                 className="bg-card text-primary font-semibold hover:bg-card/90"
               >
                 {submitting ? 'Saving...' : editing ? 'Save changes' : 'Save'}
               </Button>
             </div>
           </div>
-          {submitError && <p className="text-sm text-primary-foreground mt-1">{submitError}</p>}
+          {submitError && !showGuestModal && <p className="text-sm text-primary-foreground mt-1">{submitError}</p>}
         </div>
       )}
     </div>

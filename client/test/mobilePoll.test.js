@@ -21,13 +21,13 @@ before(async () => {
 })
 after(() => browser?.close())
 
-async function openPoll(t, width = 360, start = path, { locale = 'en-GB', events = [] } = {}) {
+async function openPoll(t, width = 360, start = path, { locale = 'en-GB', events = [], guest = false, timezoneId = 'UTC', fixture = {}, rejectOnce = false, emailUnavailable = false } = {}) {
   const page = await browser.newPage({
-    viewport: { width, height: 850 }, hasTouch: width < 800, timezoneId: 'UTC', locale,
+    viewport: { width, height: 850 }, hasTouch: width < 800, timezoneId, locale,
   })
   t.after(() => page.close())
   page.setDefaultTimeout(8000)
-  let poll = { title: 'Team sync', dates, timeRange: { start: '09:00', end: '11:00' }, slotMinutes: 30, timezone: 'UTC' }
+  let poll = { title: 'Team sync', dates, timeRange: { start: '09:00', end: '11:00' }, slotMinutes: 30, timezone: 'UTC', ...fixture }
   const responses = [
     { name: 'Ada', slots: [dates[0] + 'T09:00'] },
     { name: 'Ben', slots: [dates[0] + 'T09:00', dates[0] + 'T09:30'] },
@@ -46,25 +46,29 @@ async function openPoll(t, width = 360, start = path, { locale = 'en-GB', events
     if (req.isNavigationRequest()) return route.fulfill({ contentType: 'text/html', body: assets.get('/index.html') })
     if (assets.has(key)) return route.fulfill({ body: assets.get(key),
       contentType: key.endsWith('.js') ? 'text/javascript' : key.endsWith('.css') ? 'text/css' : 'font/woff2' })
-    if (key === '/api/auth/session') return reply(session)
+    if (key === '/api/auth/session') return reply(guest ? {} : session)
     if (key === '/api/availability/mine') return reply({ records: [] })
     if (key === '/api/communities') return reply([])
     if (key === '/api/polls/my') return reply({ polls: [] })
     if (key === '/api/polls' && req.method() === 'POST') {
       poll = req.postDataJSON()
       responses.length = 0
-      return reply({ did: session.did, rkey: 'trial' })
+      return reply({ did: session.did, rkey: 'trial', emailUnavailable })
     }
     if (key === '/api/polls/' + session.did + '/trial/responses' && req.method() === 'POST') {
+      if (rejectOnce) {
+        rejectOnce = false
+        return route.fulfill({ status: 400, json: { error: 'Choose another name' } })
+      }
       responses.push({ ...req.postDataJSON(), uri: 'at://test/response/one' })
-      return reply({ responseRkey: 'one' })
+      return reply({ responseRkey: 'one', emailUnavailable })
     }
     if (key === '/api/polls/' + session.did + '/trial') return reply({ poll, responses })
     return route.abort()
   })
   await page.clock.setFixedTime(new Date('2032-04-01T12:00:00Z'))
   await page.goto(origin + start)
-  if (start !== '/') await cell(page).waitFor()
+  if (start !== '/') await page.locator('[data-row]').first().waitFor()
   return { page, responses }
 }
 
@@ -393,4 +397,146 @@ test('overlapping calendar titles survive mode changes without interfering with 
     await touchDrag(page, cell(page), cell(page, 1))
     assert.equal(await pressed(page), 2)
   }
+})
+
+test('Tokyo guests can save both sides of midnight without selecting empty combinations', async t => {
+  const { page, responses } = await openPoll(t, 390, path, {
+    guest: true, timezoneId: 'Asia/Tokyo',
+    fixture: { dates: dates.slice(0, 1), timeRange: { start: '09:00', end: '17:00' } },
+  })
+  const choices = page.locator('[data-row][aria-pressed]')
+  assert.equal(await choices.count(), 16)
+  await page.getByRole('button', { name: /Apr 1 at 18:00/ }).tap()
+  await page.getByRole('button', { name: /Apr 2 at 00:30/ }).tap()
+  await submitGuest(page)
+  await button(page, 'Edit').waitFor()
+  assert.deepEqual(responses.at(-1).slots.sort(), ['2032-04-01T09:00', '2032-04-01T15:30'])
+})
+
+async function submitGuest(page, width = 390) {
+  await button(page, width < 1024 ? 'Save' : 'Save availability').click()
+  await page.locator('#guest-name').fill('Fern')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save availability' }).click()
+}
+
+test('guest can correct rejected details without losing selections', async t => {
+  const { page, responses } = await openPoll(t, 390, path, { guest: true, rejectOnce: true })
+  await cell(page).tap()
+  await submitGuest(page)
+  await page.getByRole('dialog').getByText('Choose another name').waitFor()
+  assert.ok(await page.getByRole('dialog').isVisible())
+  assert.equal(await page.locator('#guest-name').inputValue(), 'Fern')
+  await page.locator('#guest-name').fill('Ren')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save availability' }).click()
+  await button(page, 'Edit').waitFor()
+  assert.equal(responses.at(-1).name, 'Ren')
+  assert.deepEqual(responses.at(-1).slots, ['2032-04-01T09:00'])
+})
+
+for (const width of [390, 1280]) {
+  test('first edit clears participant filter at ' + width, async t => {
+    const { page } = await openPoll(t, width, path, { guest: true })
+    await button(page, 'Ada').click()
+    await cell(page, 3).click()
+    assert.equal(await cell(page, 3).getAttribute('aria-pressed'), 'true')
+    assert.equal(await button(page, 'Ada').getAttribute('aria-pressed'), 'false')
+  })
+
+  test('cancel restores saved response even with no slots at ' + width, async t => {
+    const { page } = await openPoll(t, width, path, { guest: true })
+    await cell(page, 2).click()
+    await submitGuest(page, width)
+    for (const replace of [true, false]) {
+      await button(page, 'Edit').click()
+      await cell(page, 2).click()
+      if (replace) await cell(page, 3).click()
+      assert.ok(await button(page, 'Cancel').isVisible())
+      if (!replace) assert.ok(await button(page, 'Save changes').isDisabled())
+      await button(page, 'Cancel').click()
+      assert.match(await cell(page, 2).getAttribute('aria-label'), /your availability/)
+      assert.doesNotMatch(await cell(page, 3).getAttribute('aria-label'), /your availability/)
+    }
+  })
+
+  test('creation focuses the new poll and exposes sharing at ' + width, async t => {
+    const { page } = await openPoll(t, width, '/')
+    await page.getByPlaceholder(/Team sync/).fill('Planning')
+    await page.locator('#description').fill('Planning for the community meeting. '.repeat(32))
+    await page.locator('button[data-day]:enabled').first().click()
+    await button(page, 'Create poll').click()
+    const heading = page.getByRole('heading', { name: 'Planning' })
+    await heading.waitFor()
+    assert.ok(await heading.evaluate(el => el === document.activeElement))
+    const box = await button(page, 'Copy link').boundingBox()
+    assert.ok(box.y >= 0 && box.y + box.height <= 850)
+  })
+}
+
+test('creator can correct reversed time range before posting', async t => {
+  const { page } = await openPoll(t, 390, '/')
+  await page.getByPlaceholder(/Team sync/).fill('Planning')
+  await page.locator('button[data-day]:enabled').first().click()
+  await page.locator('#latest').fill('08:00')
+  await button(page, 'Create poll').click()
+  await page.getByRole('alert').filter({ hasText: /later than/ }).waitFor({ timeout: 1500 })
+  assert.equal(new URL(page.url()).pathname, '/')
+})
+
+test('overnight grid skips unavailable cells during keyboard navigation and drag', async t => {
+  const { page } = await openPoll(t, 390, path, {
+    timezoneId: 'Asia/Tokyo',
+    fixture: { dates: dates.slice(0, 1), timeRange: { start: '09:00', end: '17:00' } },
+  })
+  const first = page.locator('[data-row][tabindex="0"]')
+  assert.match(await first.getAttribute('aria-label'), /Apr 1 at 18:00/)
+  await first.press('ArrowRight')
+  await page.locator('[data-row="3"][data-col="1"]:focus').waitFor()
+  assert.match(await page.locator(':focus').getAttribute('aria-label'), /Apr 2 at 01:30/)
+  await page.locator(':focus').press('Space')
+  assert.equal(await pressed(page), 1)
+  await button(page, 'Schedule meeting').click()
+  assert.equal(await page.locator('[data-row]').count(), 16)
+  await cell(page, 4, 0).evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await touchDrag(page, cell(page, 4, 0), cell(page, 0, 1))
+  assert.equal(await pressed(page), 1)
+})
+
+test('organizer cannot select a meeting across a gap in a local day', async t => {
+  const { page } = await openPoll(t, 1280, path, {
+    timezoneId: 'Asia/Tokyo',
+    fixture: { dates: dates.slice(0, 2), timeRange: { start: '09:00', end: '17:00' } },
+  })
+  await button(page, 'Schedule meeting').click()
+  await cell(page, 3, 1).click()
+  await cell(page, 3, 1).press('Space')
+  await page.keyboard.press('Shift+ArrowDown')
+  assert.equal(await pressed(page), 1)
+  await cell(page, 3, 1).hover()
+  await page.mouse.down()
+  await cell(page, 5, 1).hover()
+  await page.mouse.up()
+  assert.equal(await pressed(page), 1)
+})
+
+test('guest email is never saved in browser storage and failed opt-in is visible', async t => {
+  const { page } = await openPoll(t, 390, path, { guest: true, emailUnavailable: true })
+  await cell(page).tap()
+  await button(page, 'Save').tap()
+  await page.locator('#guest-name').fill('Fern')
+  await page.locator('#guest-email').fill('guest@example.test')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save availability' }).tap()
+  await button(page, 'Edit').waitFor()
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /guest@example/)
+  assert.match(await page.getByRole('alert').innerText(), /availability.*saved.*email/i)
+  await page.reload()
+  await button(page, 'Edit').waitFor()
+})
+
+test('organizer sees when threshold email could not be enabled', async t => {
+  const { page } = await openPoll(t, 390, '/', { emailUnavailable: true })
+  await page.getByPlaceholder(/Team sync/).fill('Planning')
+  await page.locator('button[data-day]:enabled').first().click()
+  await button(page, 'Create poll').click()
+  await button(page, 'Copy link').waitFor()
+  assert.match(await page.getByRole('alert').innerText({ timeout: 1500 }), /notification email/i)
 })

@@ -16,16 +16,16 @@ test('merges creator (legacy) + service responses, tags home, filters by poll, p
     if (u.includes('createSession')) return { ok: true, json: async () => ({ accessJwt: 'A', refreshJwt: 'R', did: 'did:plc:svc' }) };
     if (u.includes('creator.pds') && u.includes('listRecords')) {
       return { ok: true, json: async () => ({ records: [
-        { uri: 'at://c/r/leg1', cid: 'c1', value: { pollUri: `at://${CREATOR}/p/poll1`, name: 'Legacy', slots: ['2026-09-22T15:00', '2026-09-21T15:00'] } },
-        { uri: 'at://c/r/other', cid: 'c9', value: { pollUri: `at://${CREATOR}/p/OTHER`, name: 'Nope' } },
+        { uri: 'at://c/r/leg1', cid: 'c1', value: { pollUri: `at://${CREATOR}/chat.avails.scheduling.poll/poll1`, name: 'Legacy', slots: ['2026-09-22T15:00', '2026-09-21T15:00'] } },
+        { uri: 'at://c/r/other', cid: 'c9', value: { pollUri: `at://${CREATOR}/chat.avails.scheduling.poll/OTHER`, name: 'Nope' } },
       ] }) };
     }
     if (u.includes('svc.pds') && u.includes('listRecords')) {
       if (!u.includes('cursor=')) return { ok: true, json: async () => ({ cursor: 'pg2', records: [
-        { uri: 'at://s/r/s1', cid: 's1', value: { pollUri: `at://${CREATOR}/p/poll1`, name: 'New1', slots: ['2026-09-22T15:30', '2026-09-22T15:15'] } },
+        { uri: 'at://s/r/s1', cid: 's1', value: { pollUri: `at://${CREATOR}/chat.avails.scheduling.poll/poll1`, name: 'New1', slots: ['2026-09-22T15:30', '2026-09-22T15:15'] } },
       ] }) };
       return { ok: true, json: async () => ({ records: [
-        { uri: 'at://s/r/s2', cid: 's2', value: { pollUri: `at://${CREATOR}/p/poll1`, name: 'New2', slots: ['2026-09-22T20:30', '2026-09-22T21:00'] } },
+        { uri: 'at://s/r/s2', cid: 's2', value: { pollUri: `at://${CREATOR}/chat.avails.scheduling.poll/poll1`, name: 'New2', slots: ['2026-09-22T20:30', '2026-09-22T21:00'] } },
       ] }) };
     }
     throw new Error(`unexpected ${u}`);
@@ -54,7 +54,7 @@ test('when service not configured, returns creator responses only', async () => 
     if (u.includes('plc.directory')) return { ok: true, json: async () => ({ service: [{ id: '#atproto_pds', serviceEndpoint: 'https://creator.pds' }] }) };
     if (u.includes('listRecords')) return { ok: true, json: async () => ({ records: [
       { uri: 'at://c/r/1', cid: 'c1', value: {
-        pollUri: 'at://did:plc:creator/p/poll1',
+        pollUri: 'at://did:plc:creator/chat.avails.scheduling.poll/poll1',
         name: 'Only',
         slots: ['2026-09-22T15:00', '2026-09-22T16:00'],
       } },

@@ -16,7 +16,7 @@ export default function Privacy() {
 
       <main className="max-w-3xl mx-auto px-6 py-12 space-y-8">
         <h1 className="text-4xl font-bold text-foreground tracking-tight">Privacy Policy</h1>
-        <p className="text-base text-foreground-secondary">Last updated: October 28, 2026</p>
+        <p className="text-base text-foreground-secondary">Last updated: December 31, 2026</p>
 
         <div className="space-y-6 text-base text-foreground leading-relaxed">
           <section className="space-y-3">
@@ -27,7 +27,7 @@ export default function Privacy() {
           <section className="space-y-3">
             <h2 className="text-xl font-semibold">Data storage</h2>
             <p>Your scheduling polls are stored as records in your AT Protocol Personal Data Server (PDS) — the same place your Bluesky posts live. Avails does not operate a centralized database. Your data belongs to you.</p>
-            <p>Participant responses (name, availability slots, optional email) are stored in the poll creator's PDS.</p>
+            <p>The name and times you submit are public AT Protocol records in the Avails service repository or the organizer’s repository. Hiding responses on the poll page does not make those records private. Use a nickname if you prefer. Keep personal contact details out of public fields.</p>
           </section>
 
           <section className="space-y-3">
@@ -42,12 +42,15 @@ export default function Privacy() {
 
           <section className="space-y-3">
             <h2 className="text-xl font-semibold">Email</h2>
-            <p>If you provide your email address when responding to a poll, it is used solely to send you a calendar invite (.ics file) when a meeting time is finalized. We do not use your email for marketing or share it with third parties.</p>
+            <p>Avails stores new poll email addresses separately in encrypted files on its server. We use Resend to deliver meeting invitations, changes and cancellations to participants, and a response count notification to organizers. We do not use these addresses for marketing.</p>
+            <p>Deleting your response removes your private address. Deleting a poll removes its private contact list. To change your address, delete your response and submit it again. We discard the organizer’s notification address when we attempt delivery.</p>
+            <p>Contact lists expire 180 days after the first address is saved. If a meeting is scheduled, the list expires 30 days after the meeting or scheduling date, whichever is later. Reopening the poll starts a new 180-day period. We check for expired files daily.</p>
+            <p>Earlier versions could include email addresses in public records. Older records may still supply addresses for invitations. Other services may retain copies. For help, contact hello@citizeninfra.org privately.</p>
           </section>
 
           <section className="space-y-3">
             <h2 className="text-xl font-semibold">Cookies</h2>
-            <p>Avails uses an HTTP-only session cookie to maintain your sign-in state. Your optional analytics choice is saved in your browser’s local storage. If you allow analytics, a random identifier held only in page memory links events during the current page session. It is not linked to your account, changes on reload and is discarded when you turn analytics off. No analytics identifier is saved in cookies or browser storage.</p>
+            <p>Avails uses an HTTP-only session cookie to maintain your sign-in state. Avails saves your response reference and display identity in this browser so you can edit your availability. Your optional analytics choice is saved in your browser’s local storage. If you allow analytics, a random identifier held only in page memory links events during the current page session. It is not linked to your account, changes on reload and is discarded when you turn analytics off. No analytics identifier is saved in cookies or browser storage.</p>
           </section>
 
           <section className="space-y-3">

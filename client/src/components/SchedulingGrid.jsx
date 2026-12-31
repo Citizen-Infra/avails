@@ -3,7 +3,7 @@ import { calendarConflicts } from '@/lib/calendarConflicts'
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react'
 import { cn } from '@/lib/utils'
 import { useGridDates } from '@/lib/useGridDates'
-import { slotOpacity, gridTime, usesDayPeriod, visibleResponses } from '@/lib/gridPresentation'
+import { slotOpacity, validRow, gridTime, usesDayPeriod, visibleResponses } from '@/lib/gridPresentation'
 import MeetingLinkField from './MeetingLinkField'
 import '../styles/avail-grid.css'
 
@@ -12,20 +12,6 @@ import '../styles/avail-grid.css'
  * Uses its own drag state, completely independent from AvailGrid's response mode.
  * Renders on top of the heatmap data so the creator can see availability while selecting.
  */
-
-function generateSlots(dates, timeRange, slotMinutes) {
-  const slots = []
-  const [startH, startM] = timeRange.start.split(':').map(Number)
-  const [endH, endM] = timeRange.end.split(':').map(Number)
-  const startTotal = startH * 60 + startM
-  const endTotal = endH * 60 + endM
-  for (let m = startTotal; m < endTotal; m += slotMinutes) {
-    const hh = String(Math.floor(m / 60)).padStart(2, '0')
-    const mm = String(m % 60).padStart(2, '0')
-    slots.push(`${hh}:${mm}`)
-  }
-  return slots
-}
 
 function formatDate(dateStr) {
   const [year, month, day] = dateStr.split('-').map(Number)
@@ -56,7 +42,8 @@ export default function SchedulingGrid({
   page,
   setPage,
   dates,
-  timeRange,
+  times,
+  validSlots,
   slotMinutes,
   responses,
   calendarEvents,
@@ -80,10 +67,6 @@ export default function SchedulingGrid({
   onMeetingUrlChange,         // ((v: string) => void) | undefined
   jitsiSuggestion,            // string — the room offered, never pre-filled
 }) {
-  const times = useMemo(
-    () => generateSlots(dates, timeRange, slotMinutes),
-    [dates, timeRange, slotMinutes]
-  )
   const effectiveResponses = useMemo(
     () => visibleResponses(responses, focusedName),
     [responses, focusedName]
@@ -114,8 +97,8 @@ export default function SchedulingGrid({
   const pageIndex = Math.min(page, Math.max(0, totalPages - 1))
   const visibleDates = datePages[pageIndex] || []
   const conflicts = useMemo(
-    () => calendarConflicts(calendarEvents, visibleDates, times, slotMinutes),
-    [calendarEvents, visibleDates, times, slotMinutes]
+    () => calendarConflicts(calendarEvents, visibleDates, times, slotMinutes, validSlots),
+    [calendarEvents, visibleDates, times, slotMinutes, validSlots]
   )
   const hasLeft = pageIndex > 0
   const hasRight = pageIndex < totalPages - 1
@@ -123,16 +106,22 @@ export default function SchedulingGrid({
   const computePendingKeys = useCallback((down, cur) => {
     // Constrain to same column (single day)
     const col = down.col
-    const minRow = Math.min(down.row, cur.row)
-    const maxRow = Math.max(down.row, cur.row)
+    const direction = cur.row < down.row ? -1 : 1
     const keys = new Set()
-    for (let r = minRow; r <= maxRow; r++) {
-      if (r < times.length && col < visibleDates.length) {
-        keys.add(`${visibleDates[col]}T${times[r]}`)
+    let previous
+    for (let r = down.row; ; r += direction) {
+      const key = `${visibleDates[col]}T${times[r]}`
+      if (validSlots.has(key)) {
+        const instant = Date.parse(key)
+        // A single meeting cannot bridge a gap between separate poll days.
+        if (previous !== undefined && instant - previous !== direction * slotMinutes * 60000) break
+        keys.add(key)
+        previous = instant
       }
+      if (r === cur.row) break
     }
     return keys
-  }, [visibleDates, times])
+  }, [visibleDates, times, validSlots, slotMinutes])
 
   const handlePointerDown = useCallback((e, row, col) => {
     e.preventDefault()
@@ -168,7 +157,7 @@ export default function SchedulingGrid({
     if (!downCell.current) return
     const pending = computePendingKeys(downCell.current, curCell.current)
     setSelectedSlots(pending)
-    const sorted = Array.from(pending).sort()
+    const sorted = Array.from(pending).sort((a, b) => Date.parse(a) - Date.parse(b))
     onSelect(sorted)
     downCell.current = null
     curCell.current = null
@@ -186,8 +175,9 @@ export default function SchedulingGrid({
 
   // Keyboard navigation (WCAG 2.1.1). Arrows move; Space/Enter anchors a single
   // cell; Shift+Up/Down extends the time block within the anchor's column.
-  const fRow = Math.min(focusCell.row, Math.max(0, times.length - 1))
   const fCol = Math.min(focusCell.col, Math.max(0, visibleDates.length - 1))
+
+  const fRow = validRow(visibleDates, times, validSlots, Math.min(focusCell.row, times.length - 1), fCol)
 
   function focusCellAt(row, col) {
     gridRef.current
@@ -215,18 +205,16 @@ export default function SchedulingGrid({
       return
     }
     e.preventDefault()
+    r = validRow(visibleDates, times, validSlots, r, c, Math.sign(r - fRow))
+    if (r < 0) return
     // Shift + vertical extends the contiguous block from the anchor (same column)
     if (e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       if (!kbAnchor.current || kbAnchor.current.col !== fCol) {
         kbAnchor.current = { row: fRow, col: fCol }
       }
-      const col = kbAnchor.current.col
-      const lo = Math.min(kbAnchor.current.row, r)
-      const hi = Math.max(kbAnchor.current.row, r)
-      const sel = new Set()
-      for (let i = lo; i <= hi; i++) sel.add(`${visibleDates[col]}T${times[i]}`)
+      const sel = computePendingKeys(kbAnchor.current, { row: r, col: c })
       setSelectedSlots(sel)
-      onSelect(Array.from(sel).sort())
+      onSelect(Array.from(sel).sort((a, b) => Date.parse(a) - Date.parse(b)))
     }
     setFocusCell({ row: r, col: c })
     requestAnimationFrame(() => focusCellAt(r, c))
@@ -370,6 +358,9 @@ export default function SchedulingGrid({
               </div>
               {visibleDates.map((date, colIdx) => {
                 const key = `${date}T${time}`
+                if (!validSlots.has(key)) {
+                  return <div key={key} aria-hidden="true" className="h-[var(--avails-slot-height)]" />
+                }
                 const conflict = conflicts.slots.get(key)
                 const heatCount = heatmap[key] || 0
                 const isPending = dragPending && dragPending.has(key)
@@ -378,6 +369,7 @@ export default function SchedulingGrid({
                 const fd = formatDate(date)
                 const cellLabel =
                   `${fd.dayName} ${fd.monthDay} at ${gridTime(time)}` +
+                  (time.length > 5 ? `, second occurrence, UTC${time.slice(5)}` : '') +
                   (heatCount > 0 ? `, ${heatCount} of ${totalRespondents} available` : '') +
                   (conflict ? `, busy on your calendar: ${conflict.titles}` : '') +
                   (isSelected ? ', selected for the meeting' : '')

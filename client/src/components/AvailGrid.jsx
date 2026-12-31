@@ -9,23 +9,8 @@ import {
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useGridDates } from '@/lib/useGridDates'
-import { slotOpacity, gridTime, usesDayPeriod, visibleResponses, slotLayerCount } from '@/lib/gridPresentation'
+import { slotOpacity, validRow, gridTime, usesDayPeriod, visibleResponses, slotLayerCount } from '@/lib/gridPresentation'
 import '../styles/avail-grid.css'
-
-function generateSlots(dates, timeRange, slotMinutes) {
-  const slots = []
-  const [startH, startM] = timeRange.start.split(':').map(Number)
-  const [endH, endM] = timeRange.end.split(':').map(Number)
-  const startTotal = startH * 60 + startM
-  const endTotal = endH * 60 + endM
-
-  for (let m = startTotal; m < endTotal; m += slotMinutes) {
-    const hh = String(Math.floor(m / 60)).padStart(2, '0')
-    const mm = String(m % 60).padStart(2, '0')
-    slots.push(`${hh}:${mm}`)
-  }
-  return slots
-}
 
 function formatDate(dateStr) {
   const [year, month, day] = dateStr.split('-').map(Number)
@@ -57,7 +42,8 @@ export default function AvailGrid({
   page,
   setPage,
   dates = [],
-  timeRange = { start: '09:00', end: '17:00' },
+  times,
+  validSlots,
   slotMinutes = 30,
   responses = [],
   mySlots,
@@ -105,14 +91,10 @@ export default function AvailGrid({
     }
   }, [readOnly, onHoverSlot])
 
-  const times = useMemo(
-    () => generateSlots(dates, timeRange, slotMinutes),
-    [dates, timeRange, slotMinutes]
-  )
 
   const conflicts = useMemo(
-    () => calendarConflicts(calendarEvents, visibleDates, times, slotMinutes),
-    [calendarEvents, visibleDates, times, slotMinutes]
+    () => calendarConflicts(calendarEvents, visibleDates, times, slotMinutes, validSlots),
+    [calendarEvents, visibleDates, times, slotMinutes, validSlots]
   )
   const effectiveResponses = useMemo(
     () => visibleResponses(responses, focusedName),
@@ -148,10 +130,10 @@ export default function AvailGrid({
       if (startRow !== -1) {
         const endMinutes = times[startRow + span - 1]
         // End time = last slot start + slotMinutes
-        const [eh, em] = endMinutes.split(':').map(Number)
+        const [eh, em] = endMinutes.slice(0, 5).split(':').map(Number)
         const endTotal = eh * 60 + em + slotMinutes
         const endTime = `${String(Math.floor(endTotal / 60)).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`
-        cards[colIdx] = { startRow, span, startTime: times[startRow], endTime }
+        cards[colIdx] = { startRow, span, startTime: times[startRow].slice(0, 5), endTime }
       }
     }
     return cards
@@ -168,13 +150,14 @@ export default function AvailGrid({
       for (let r = minRow; r <= maxRow; r++) {
         for (let c = minCol; c <= maxCol; c++) {
           if (r < times.length && c < visibleDates.length) {
-            keys.add(`${visibleDates[c]}T${times[r]}`)
+            const key = `${visibleDates[c]}T${times[r]}`
+            if (validSlots.has(key)) keys.add(key)
           }
         }
       }
       return keys
     },
-    [visibleDates, times]
+    [visibleDates, times, validSlots]
   )
 
   const handlePointerDown = useCallback(
@@ -285,8 +268,9 @@ export default function AvailGrid({
 
   // Keyboard navigation (WCAG 2.1.1) — roving tabindex over cells with arrow
   // keys to move and Space/Enter to toggle. Clamp focus to current page bounds.
-  const fRow = Math.min(focusCell.row, Math.max(0, times.length - 1))
   const fCol = Math.min(focusCell.col, Math.max(0, visibleDates.length - 1))
+
+  const fRow = validRow(visibleDates, times, validSlots, Math.min(focusCell.row, times.length - 1), fCol)
 
   function focusCellAt(row, col) {
     containerRef.current
@@ -322,6 +306,8 @@ export default function AvailGrid({
       return
     }
     e.preventDefault()
+    r = validRow(visibleDates, times, validSlots, r, c, Math.sign(r - fRow))
+    if (r < 0) return
     setFocusCell({ row: r, col: c })
     requestAnimationFrame(() => focusCellAt(r, c))
   }
@@ -410,6 +396,9 @@ export default function AvailGrid({
               {/* Slot cells for each date */}
               {visibleDates.map((date, colIdx) => {
                 const key = `${date}T${time}`
+                if (!validSlots.has(key)) {
+                  return <div key={key} aria-hidden="true" className="h-[var(--avails-slot-height)]" />
+                }
                 // When a name is focused, the grid is a view of their availability —
                 // drop the personal state so we don't mix two lenses at once.
                 const isMine = mySlots.has(key) && !focusedName
@@ -430,6 +419,7 @@ export default function AvailGrid({
                 const fd = formatDate(date)
                 const cellLabel =
                   `${fd.dayName} ${fd.monthDay} at ${gridTime(time)}` +
+                  (time.length > 5 ? `, second occurrence, UTC${time.slice(5)}` : '') +
                   (totalRespondents > 0 ? `, ${heatCount} of ${totalRespondents} available` : ', no responses yet') +
                   (conflict ? `, busy on your calendar: ${conflict.titles}` : '') +
                   (isScheduled ? ', scheduled time' : '') +

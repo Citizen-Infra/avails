@@ -1,8 +1,6 @@
-import { useState } from 'react'
 import { cn } from '@/lib/utils'
 
-export default function ResponsePanel({ responses = [], focusedName, onFocus, hoverSlot = null, hiddenUntilSubmit = false }) {
-  const [pinned, setPinned] = useState(null)
+export default function ResponsePanel({ responses = [], focusedName, pinned, setPinned, onFocus, hoverSlot = null, hiddenUntilSubmit = false }) {
 
   function handlePointerEnter(event, name) {
     if (event.pointerType === 'mouse' && !pinned) onFocus(name)

@@ -16,6 +16,7 @@ import communityRoutes from './routes/communities.js';
 import openmeetRoutes from './routes/openmeet.js';
 import { corsOriginCheck } from './lib/corsOrigins.js';
 import { legacyHostRedirect } from './middleware/legacyHostRedirect.js';
+import { startContactCleanup } from './lib/pollContacts.js';
 import { startPersistence, markDirty, saveNow, sessionStorageReady } from './lib/persistence.js';
 import { backfillCommunityFeedPublished, restorePollSlugs } from './lib/pollIndex.js';
 import { cleanupExpiredSessions, sessions } from './lib/sessionStore.js';
@@ -222,6 +223,7 @@ process.on('unhandledRejection', (err) => {
 
 async function start() {
   await startPersistence();
+  startContactCleanup();
   restorePollSlugs();
   // One-time, persisted-marker migration: pre-fix MCP links and refresh
   // verifiers are not trusted, so those connections sign in again. Local only;
