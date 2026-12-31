@@ -254,8 +254,10 @@ test('weekly touch paints visible days, cancels cleanly and retains earlier page
   await touchDrag(page, cell(page), cell(page, 1, 1))
   assert.equal(await pressed(page), 4)
   await button(page, 'Show next days').tap()
+  await page.getByText(/· 2 of \d+$/).waitFor()
   assert.equal(await pressed(page), 0)
   await button(page, 'Show previous days').tap()
+  await page.getByText(/· 1 of \d+$/).waitFor()
   assert.equal(await pressed(page), 4)
 })
 
@@ -354,8 +356,10 @@ test('overlapping calendar titles survive mode changes without interfering with 
     assert.equal(await cell(page, 1).getByText('+1').count(), 1)
     const [a, b] = await Promise.all([tags.first().boundingBox(), tags.last().boundingBox()])
     assert.ok(a.x + a.width <= b.x)
-    await page.getByText('Calendar conflicts (4)').click()
-    assert.match(await page.locator('details').innerText(), /09:10.*Design/)
+    const conflicts = page.locator('details').filter({ hasText: 'Calendar conflicts (4)' })
+    await conflicts.locator('summary').click()
+    await conflicts.locator('ul').waitFor()
+    assert.match(await conflicts.innerText(), /09:10.*Design/)
     await touchDrag(page, cell(page), cell(page, 1))
     assert.equal(await pressed(page), 2)
   }
