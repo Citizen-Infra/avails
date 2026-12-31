@@ -55,6 +55,29 @@ function authorizeParams(client, state = 'client-state', extra = {}) {
 }
 
 describe('consent before Bluesky', () => {
+  it('ignores an unprefixed cookie in production and renews only approved transitions', async () => {
+    const env = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const { body: client } = await registerClient(base);
+      const old = 'avails_mcp_flow=' + 'a'.repeat(22);
+      const page = await openConsent(base, authorizeParams(client), { withCookie: old });
+      assert.match(page.cookie, /^__Host-avails_mcp_flow=/);
+      assert.notEqual(page.cookie, '__Host-' + old);
+      const post = (cookie, decision) => formPost(`${base}/mcp/consent`,
+        { consent_id: page.consentId, decision }, { cookie, origin: base });
+      const wrong = await post(page.cookie.slice('__Host-'.length), 'allow');
+      assert.equal(wrong.status, 400);
+      assert.deepEqual(wrong.headers.getSetCookie(), []);
+      const denied = await post(page.cookie, 'deny');
+      assert.equal(denied.status, 302);
+      assert.deepEqual(denied.headers.getSetCookie(), []);
+    } finally {
+      if (env === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = env;
+    }
+  });
+
   it('shows a consent page naming the app and the code destination, with or without a handle, and never reaches Bluesky on GET', async () => {
     const { body: client } = await registerClient(base, { client_name: 'Example MCP client' });
     for (const extra of [{}, { handle: 'someone.example.test' }]) {
@@ -72,6 +95,7 @@ describe('consent before Bluesky', () => {
       assert.match(page.cookie, new RegExp(`^${FLOW_COOKIE}=`));
       const setCookie = (page.res.headers.getSetCookie() || []).find((c) => c.startsWith(`${FLOW_COOKIE}=`));
       assert.match(setCookie, /HttpOnly/i);
+      assert.doesNotMatch(setCookie, /; Secure/i);
       assert.match(setCookie, /SameSite=Lax/i, 'Lax so the cookie survives the cross-site return from Bluesky');
       assert.match(setCookie, /Path=\//, 'Path=/ so /api/auth/callback can read it');
       assert.equal(authorizeCalls.length, 0, 'no ATProto authorize may run before consent');

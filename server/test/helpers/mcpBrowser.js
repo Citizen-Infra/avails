@@ -15,7 +15,8 @@ export function pkce() {
 
 // The flow cookie from a Set-Cookie header list, as 'name=value' (attributes stripped).
 export function flowCookieFrom(response) {
-  const set = (response.headers.getSetCookie?.() || []).find((c) => c.startsWith(`${FLOW_COOKIE}=`));
+  const set = (response.headers.getSetCookie?.() || []).find((c) =>
+    c.startsWith(`${FLOW_COOKIE}=`) || c.startsWith(`__Host-${FLOW_COOKIE}=`));
   return set ? set.split(';')[0] : null;
 }
 

@@ -29,7 +29,26 @@ const REFRESH_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 // callback — to the browser that opened the consent page. SameSite=Lax, not
 // Strict: the return from Bluesky is a cross-site top-level navigation, which
 // Strict would drop. Path=/ so /api/auth/callback can read it.
-export const FLOW_COOKIE = 'avails_mcp_flow';
+// Read configuration at request time: dotenv runs after module imports.
+// Never accept the unprefixed development cookie on a secure deployment.
+export function mcpFlowCookie() {
+  const secure = process.env.NODE_ENV === 'production' || getExternalBase().startsWith('https://')
+    || process.env.ATPROTO_REDIRECT_URI?.startsWith('https://') === true;
+  return { name: secure ? '__Host-avails_mcp_flow' : 'avails_mcp_flow', secure };
+}
+
+// Each new pending step gets ten minutes. Keep the nonce stable across tabs.
+function setFlowCookie(res, nonce) {
+  const { name, secure } = mcpFlowCookie();
+  res.cookie(name, nonce, {
+    httpOnly: true,
+    secure,
+    sameSite: 'lax',
+    maxAge: PENDING_TTL_MS,
+    path: '/',
+  });
+}
+
 const NONCE_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 
 const isString = (v) => typeof v === 'string' && v.length > 0;
@@ -116,7 +135,7 @@ function boundPending(req, res, id, kind) {
     return null;
   }
   const pending = peekPending(id, kind);
-  if (!pending || !nonceMatches(req.cookies?.[FLOW_COOKIE], pending)) {
+  if (!pending || !nonceMatches(req.cookies?.[mcpFlowCookie().name], pending)) {
     res.status(400).json({ error: kind === 'consent' ? 'invalid_consent' : 'invalid_request' });
     return null;
   }
@@ -281,6 +300,7 @@ async function startAtprotoFlow(res, pending) {
       state: internalState,
       scope: ATPROTO_SCOPE,
     });
+    setFlowCookie(res, pending.nonce);
     res.redirect(authUrl.toString());
   } catch (err) {
     if (internalState) dropPending(internalState);
@@ -379,7 +399,7 @@ router.get('/authorize', async (req, res) => {
 
     // One nonce per browser: a valid cookie is reused so concurrent flows in
     // one browser coexist; anything else in format is replaced, never adopted.
-    const existing = req.cookies?.[FLOW_COOKIE];
+    const existing = req.cookies?.[mcpFlowCookie().name];
     const nonce = typeof existing === 'string' && NONCE_PATTERN.test(existing)
       ? existing
       : crypto.randomBytes(16).toString('base64url');
@@ -393,13 +413,7 @@ router.get('/authorize', async (req, res) => {
       handle: isString(handle) ? handle : null,
       nonce,
     });
-    res.cookie(FLOW_COOKIE, nonce, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: PENDING_TTL_MS,
-      path: '/',
-    });
+    setFlowCookie(res, nonce);
     return sendPage(res, consentPage({ clientName: mcpClient.client_name, redirectUri, consentId }));
   } catch (err) {
     console.error('MCP authorize error:', err.message);
@@ -419,6 +433,7 @@ router.post('/consent', express.urlencoded({ extended: false, limit: '4kb' }), (
   }
   if (pending.handle) return startAtprotoFlow(res, pending);
   const flowId = addPending({ ...pending, kind: 'allowed' });
+  setFlowCookie(res, pending.nonce);
   return sendPage(res, handlePage(flowId));
 });
 

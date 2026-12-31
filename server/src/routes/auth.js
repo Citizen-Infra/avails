@@ -7,7 +7,7 @@ import { createSession, deleteSession, getSession, sessions } from '../lib/sessi
 import { registerStore, markDirty } from '../lib/persistence.js';
 import { redirectMcpClient } from '../lib/mcpCallbackRedirect.js';
 import { callLoginState, callLoginReturn } from '../lib/callLoginReturn.js';
-import { beginMcpCallback, mcpFlowCookieMatches, sendMcpErrorPage, tryMcpCallback, FLOW_COOKIE } from '../mcp/oauth.js';
+import { beginMcpCallback, mcpFlowCookie, mcpFlowCookieMatches, sendMcpErrorPage, tryMcpCallback } from '../mcp/oauth.js';
 
 const router = Router();
 
@@ -213,7 +213,7 @@ router.get('/callback', async (req, res, next) => {
         console.warn('MCP callback refused: sign-in window expired');
         return sendMcpErrorPage(res);
       }
-      if (!mcpFlowCookieMatches(req.cookies?.[FLOW_COOKIE], mcpPending)) {
+      if (!mcpFlowCookieMatches(req.cookies?.[mcpFlowCookie().name], mcpPending)) {
         console.warn('MCP callback refused: not the browser that started this sign-in');
         return sendMcpErrorPage(res);
       }
