@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { getSession } from '@/lib/api'
+import AccountDialog from './AccountDialog'
 
 export default function AuthButton() {
   const [session, setSession] = useState(null)
@@ -26,24 +27,12 @@ export default function AuthButton() {
     window.location.href = `/api/auth/login?handle=${encodeURIComponent(h)}`
   }
 
-  async function handleSignOut() {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' })
-    window.location.href = '/'
-  }
-
   if (loading) {
     return <div className="h-9 w-24 animate-pulse rounded-lg bg-muted" />
   }
 
   if (session?.did) {
-    return (
-      <div className="flex items-center gap-3">
-        <span className="text-base text-muted-foreground">@{session.handle}</span>
-        <Button variant="outline" onClick={handleSignOut} className="border-primary text-primary hover:bg-accent text-base px-5 py-2 rounded-lg">
-          Sign out
-        </Button>
-      </div>
-    )
+    return <AccountDialog session={session} />
   }
 
   if (showInput) {
