@@ -6,7 +6,7 @@ import { pollSlug, resolvePollSlug, indexPoll, updatePollStatus, updatePollCommu
 import { generateIcs } from '../lib/ical.js';
 import { sendEmail } from '../lib/email.js';
 import { composeEmail } from '../lib/email-template.js';
-import { fetchPollResponses } from '../lib/responseReads.js';
+import { countPollResponses, fetchPollResponses } from '../lib/responseReads.js';
 import { pollUrl } from '../lib/pollUrl.js';
 import { publishToCommunityFeed } from '../mcp/tools.js';
 import { mayListCommunityPolls } from '../lib/communityPollAccess.js';
@@ -124,15 +124,18 @@ router.get('/my', requireAuth, async (req, res, next) => {
 
     const polls = (data.records || [])
       .map((r) => ({
+        ...publicRecord(r.value),
         uri: r.uri,
         cid: r.cid,
         rkey: r.uri.split('/').pop(),
         did,
-        ...publicRecord(r.value),
         slug: pollSlug(did, r.uri.split('/').pop()),
       }))
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
+    const active = polls.filter(poll => !poll.finalTime);
+    const counts = await countPollResponses(pds, did, active.map(poll => poll.uri));
+    for (const poll of active) poll.responseCount = counts.get(poll.uri) ?? null;
     res.json({ polls });
   } catch (err) {
     next(err);

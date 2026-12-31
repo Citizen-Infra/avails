@@ -25,6 +25,7 @@ const storedResponses = [
 // not from an inline creator-only listRecords.
 mock.module('../src/lib/responseReads.js', {
   namedExports: {
+    countPollResponses: async () => new Map(),
     fetchPollResponses: async (_did, _rkey, poll) => {
       receivedPoll = poll;
       return sanitizePollResponses(storedResponses, poll);

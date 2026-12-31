@@ -18,6 +18,30 @@ function formatDates(dates) {
   return `${fmt(sorted[0])} – ${fmt(sorted[sorted.length - 1])}`
 }
 
+function Participation({ count, threshold }) {
+  if (!Number.isSafeInteger(count) || count < 0) {
+    return <span className="text-sm text-muted-foreground">Count unavailable</span>
+  }
+  const hasThreshold = Number.isSafeInteger(threshold) && threshold > 0
+  return (
+    <div className="min-w-32 shrink-0 text-sm sm:text-right">
+      <p className="font-medium text-primary tabular-nums">
+        {count === 0 ? 'No responses yet' : count === 1 ? '1 response' : `${count} responses`}
+      </p>
+      {hasThreshold && (
+        <>
+          <p className="text-muted-foreground">
+            {count >= threshold ? 'Threshold reached' : `Notify at ${threshold}`}
+          </p>
+          <div aria-hidden="true" className="mt-1.5 h-1 overflow-hidden rounded-full bg-primary/15">
+            <div className="h-full bg-primary" style={{ width: `${Math.min(100, count / threshold * 100)}%` }} />
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 function PollCard({ poll }) {
   const isScheduled = !!poll.finalTime
   const datesSummary = formatDates(poll.dates)
@@ -26,7 +50,7 @@ function PollCard({ poll }) {
     <a href={pollPath(poll)} className="block group">
       <Card className="border-border bg-card ring-0 shadow-none hover:border-primary transition-colors rounded-lg py-0">
         <CardContent className="px-5 py-4">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-x-3 gap-y-2">
             <div className="min-w-0">
               <p className="text-base font-medium text-foreground break-words group-hover:text-primary">
                 {poll.title}
@@ -35,13 +59,13 @@ function PollCard({ poll }) {
                 <p className="text-sm text-muted-foreground mt-0.5">{datesSummary}</p>
               )}
             </div>
-            <span className={`shrink-0 text-sm px-3 py-1 rounded-full font-medium ${
-              isScheduled
-                ? 'bg-muted text-muted-foreground'
-                : 'bg-accent text-primary'
-            }`}>
-              {isScheduled ? 'Scheduled' : 'Open'}
-            </span>
+            {isScheduled ? (
+              <span className="shrink-0 text-sm px-3 py-1 rounded-full font-medium bg-muted text-muted-foreground">
+                Scheduled
+              </span>
+            ) : (
+              <Participation count={poll.responseCount} threshold={poll.notifyAfter} />
+            )}
           </div>
         </CardContent>
       </Card>

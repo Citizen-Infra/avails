@@ -65,26 +65,59 @@ async function resolvePds(did) {
   return svc?.serviceEndpoint || 'https://bsky.social';
 }
 
-// Page listRecords on `repo`@`pds` for the response collection, keeping records
-// whose pollUri belongs to `rkey`. Public/unauthenticated.
-async function pagedResponses(pds, repo, creatorDid, rkey, home) {
-  const out = [];
+// Visit one page at a time. Only complete scans can establish a zero count.
+async function visitResponses(pds, repo, visit, signal) {
   let cursor;
   for (let page = 0; page < MAX_PAGES; page++) {
     const url = `${pds}/xrpc/com.atproto.repo.listRecords?repo=${encodeURIComponent(repo)}&collection=${encodeURIComponent(RESPONSE_COLLECTION)}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-    const res = await fetch(url);
-    if (!res.ok) break;                       // a down repo yields no rows, never throws a read
+    const res = await fetch(url, { signal });
+    if (!res.ok) return false;
     const data = await res.json();
-    for (const r of data.records || []) {
-      if (r.value?.pollUri === `at://${creatorDid}/chat.avails.scheduling.poll/${rkey}`) {
-        out.push({ ...r.value, uri: r.uri, cid: r.cid, home });
-      }
-    }
+    if (!Array.isArray(data.records)) return false;
+    for (const record of data.records) visit(record);
     cursor = data.cursor;
-    if (!cursor) return out;
+    if (!cursor) return true;
   }
-  console.warn(`[responseReads] hit MAX_PAGES for ${repo} poll ${rkey} — response list may be truncated`);
+  return false;
+}
+
+async function pagedResponses(pds, repo, creatorDid, rkey, home) {
+  const out = [];
+  const complete = await visitResponses(pds, repo, r => {
+    if (r.value?.pollUri === `at://${creatorDid}/chat.avails.scheduling.poll/${rkey}`) {
+      out.push({ ...r.value, uri: r.uri, cid: r.cid, home });
+    }
+  });
+  if (!complete) console.warn(`[responseReads] incomplete response list for ${repo} poll ${rkey}`);
   return out;
+}
+
+// One scan per repository for all active polls. Never return partial totals
+// or forward participant data to the dashboard.
+export async function countPollResponses(pds, did, uris) {
+  const counts = new Map(uris.map(uri => [uri, 0]));
+  if (!counts.size) return counts;
+  const signal = AbortSignal.timeout(3000);
+  const seen = new Set();
+  function count({ uri, value }) {
+    const poll = value?.pollUri;
+    if (!counts.has(poll) || seen.has(uri)) return;
+    seen.add(uri);
+    counts.set(poll, counts.get(poll) + 1);
+  }
+  async function scanService() {
+    if (!isServiceConfigured()) return true;
+    const service = await getServiceIdentity(signal);
+    if (service.did === did) return true;
+    return visitResponses(service.pds, service.did, count, signal);
+  }
+  try {
+    const complete = await Promise.all([visitResponses(pds, did, count, signal), scanService()]);
+    if (complete.every(Boolean)) return counts;
+  } catch {
+    // The creator should still be able to open polls during a repository outage.
+  }
+  return new Map();
 }
 
 // All responses for a poll, from the creator repo (legacy) + the service repo
