@@ -21,14 +21,14 @@ before(async () => {
 })
 after(() => browser?.close())
 
-async function openPoll(t, width = 360, start = path, { locale = 'en-GB', events = [], guest = false, timezoneId = 'UTC', fixture = {}, myPolls = [], rejectOnce = false, emailUnavailable = false } = {}) {
+async function openPoll(t, width = 360, start = path, { locale = 'en-GB', events = [], guest = false, timezoneId = 'UTC', fixture = {}, myPolls = [], emptyPoll = false, rejectOnce = false, emailUnavailable = false } = {}) {
   const page = await browser.newPage({
     viewport: { width, height: 850 }, hasTouch: width < 800, timezoneId, locale,
   })
   t.after(() => page.close())
   page.setDefaultTimeout(8000)
   let poll = { title: 'Team sync', dates, timeRange: { start: '09:00', end: '11:00' }, slotMinutes: 30, timezone: 'UTC', ...fixture }
-  const responses = [
+  const responses = emptyPoll ? [] : [
     { name: 'Ada', slots: [dates[0] + 'T09:00'] },
     { name: 'Ben', slots: [dates[0] + 'T09:00', dates[0] + 'T09:30'] },
   ]
@@ -62,6 +62,10 @@ async function openPoll(t, width = 360, start = path, { locale = 'en-GB', events
       }
       responses.push({ ...req.postDataJSON(), uri: 'at://test/response/one' })
       return reply({ responseRkey: 'one', emailUnavailable })
+    }
+    if (key === '/api/polls/' + session.did + '/trial/responses/one' && req.method() === 'PUT') {
+      Object.assign(responses.at(-1), req.postDataJSON())
+      return reply({ ok: true })
     }
     if (key === '/api/polls/' + session.did + '/trial') return reply({ poll, responses })
     return route.abort()
@@ -541,7 +545,7 @@ test('organizer cannot select a meeting across a gap in a local day', async t =>
 })
 
 test('guest email is never saved in browser storage and failed opt-in is visible', async t => {
-  const { page } = await openPoll(t, 390, path, { guest: true, emailUnavailable: true })
+  const { page } = await openPoll(t, 320, path, { guest: true, emailUnavailable: true })
   await cell(page).tap()
   await button(page, 'Save').tap()
   await page.locator('#guest-name').fill('Fern')
@@ -549,7 +553,12 @@ test('guest email is never saved in browser storage and failed opt-in is visible
   await page.getByRole('dialog').getByRole('button', { name: 'Save availability' }).tap()
   await button(page, 'Edit').waitFor()
   assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /guest@example/)
-  assert.match(await page.getByRole('alert').innerText(), /availability.*saved.*email/i)
+  const warning = page.getByRole('alert')
+  assert.match(await warning.innerText(), /availability.*saved.*email/i)
+  const box = await warning.boundingBox()
+  assert.ok(box.y >= 0 && box.y + box.height <= 850 && box.x + box.width <= 320)
+  await button(page, 'Dismiss').tap()
+  await warning.waitFor({ state: 'detached' })
   await page.reload()
   await button(page, 'Edit').waitFor()
 })
@@ -582,5 +591,88 @@ for (const width of [320, 1280]) {
     assert.match(await cards.nth(3).innerText(), /Threshold reached/)
     assert.doesNotMatch(await cards.last().innerText(), /responses/)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+  })
+}
+
+test('creation calendar keeps selections across months and breakpoints', async t => {
+  const { page } = await openPoll(t, 375, '/')
+  await page.getByPlaceholder(/Team sync/).fill('Two months')
+  const months = page.locator('.rdp-month')
+  assert.equal(await months.count(), 1)
+  await page.locator('button[data-day]:enabled').first().click()
+  await page.locator('.rdp-button_next').click()
+  await page.locator('.rdp-day:not(.rdp-outside) button[data-day]').first().click()
+  await page.getByText('2 selected', { exact: true }).waitFor()
+  await page.setViewportSize({ width: 1024, height: 850 })
+  await months.nth(1).waitFor()
+  await page.setViewportSize({ width: 375, height: 850 })
+  await months.nth(1).waitFor({ state: 'detached' })
+  await button(page, 'Create poll').click()
+  await cell(page, 0, 1).waitFor()
+  assert.match(await cell(page, 0, 0).getAttribute('aria-label'), /Apr/)
+  assert.match(await cell(page, 0, 1).getAttribute('aria-label'), /May/)
+})
+
+test('landing explains sign-in for organizers and guest access', async t => {
+  const { page } = await openPoll(t, 320, '/', { guest: true })
+  await page.getByRole('heading', { level: 1 }).waitFor()
+  const text = await page.locator('main').innerText()
+  assert.match(text, /sign in with Bluesky to create/i)
+  assert.match(text, /without an account/i)
+})
+
+test('guest header groups status and zone and recovers from clipboard failure', async t => {
+  const { page } = await openPoll(t, 320, path, { guest: true })
+  const top = async locator => (await locator.boundingBox()).y
+  const copy = button(page, 'Copy link')
+  assert.ok(Math.abs(await top(page.getByText('Open', { exact: true })) - await top(page.getByText('UTC', { exact: true }))) < 12)
+  assert.ok(Math.abs(await top(copy) - await top(page.locator('h1'))) < 15)
+  for (const mode of ['missing', 'denied', 'ok']) {
+    await page.evaluate(mode => Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: mode === 'missing' ? undefined : { async writeText(text) {
+        if (mode === 'denied') throw new Error('Denied')
+        window.copiedUrl = text
+      } },
+    }), mode)
+    await copy.click()
+    const field = page.getByRole('textbox', { name: 'Poll link' })
+    if (mode === 'ok') {
+      await button(page, 'Copied!').waitFor()
+      assert.equal(await field.count(), 0)
+      assert.equal(await page.evaluate(() => window.copiedUrl), origin + path)
+    } else {
+      await field.waitFor()
+      assert.equal(await field.inputValue(), origin + path)
+      assert.ok(await field.evaluate(el => el === document.activeElement && el.selectionEnd - el.selectionStart === el.value.length))
+    }
+  }
+})
+
+test('organizer can schedule before anyone responds but sharing comes first', async t => {
+  const { page } = await openPoll(t, 390, path, { emptyPoll: true })
+  const copy = button(page, 'Copy link')
+  const schedule = button(page, 'Schedule meeting')
+  assert.ok(await copy.evaluate(el => el.classList.contains('bg-primary')))
+  assert.ok(await schedule.evaluate(el => el.classList.contains('border-input')))
+  assert.ok(await copy.evaluate(el => el.compareDocumentPosition([...document.querySelectorAll('button')].find(b => b.textContent === 'Schedule meeting')) & Node.DOCUMENT_POSITION_FOLLOWING))
+  await schedule.click()
+  await button(page, 'Cancel').waitFor()
+})
+
+for (const width of [390, 1280]) {
+  test('response saves and updates announce success beside the grid at ' + width, async t => {
+    const { page } = await openPoll(t, width, path, { guest: true })
+    const notice = page.locator('aside [role=status]')
+    assert.equal(await notice.count(), 1)
+    await cell(page, 2).click()
+    await submitGuest(page, width)
+    await notice.getByText('Availability saved.', { exact: true }).waitFor()
+    const box = await notice.boundingBox()
+    assert.ok(box.y >= 0 && box.y + box.height <= 850)
+    await button(page, 'Edit').click()
+    assert.equal(await notice.innerText(), '')
+    await cell(page, 3).click()
+    await button(page, 'Save changes').click()
+    await notice.getByText('Changes saved.', { exact: true }).waitFor()
   })
 }

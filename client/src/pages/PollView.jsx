@@ -124,7 +124,7 @@ function Poll({ did, rkey }) {
   const [showDeleteResponse, setShowDeleteResponse] = useState(false)
   const [showUnschedule, setShowUnschedule] = useState(false)
   const [showGuestModal, setShowGuestModal] = useState(false)
-  const [justSubmitted, setJustSubmitted] = useState(false) // transient post-submit confirmation
+  const [saveNotice, setSaveNotice] = useState(null)
   const [calendarCleanupWarning, setCalendarCleanupWarning] = useState(null) // best-effort google-delete notice
   // Meeting link (#19). `draft` is what the field holds in either place;
   // `editing` is only the result card's inline editor being open.
@@ -289,13 +289,6 @@ function Poll({ did, rkey }) {
     return slots
   }, [poll, converted])
 
-  // Auto-dismiss the post-submit confirmation after a few seconds
-  useEffect(() => {
-    if (!justSubmitted) return
-    const t = setTimeout(() => setJustSubmitted(false), 4500)
-    return () => clearTimeout(t)
-  }, [justSubmitted])
-
   function handleSave() {
     if (editing) return handleUpdate()
     if (participant) return doSubmit(participant)
@@ -318,7 +311,7 @@ function Poll({ did, rkey }) {
         ...(info.did && { did: info.did }),
       })
       setParticipant({ name: info.name, did: info.did })
-      setEmailWarning(result.emailUnavailable ? 'Your availability was saved. Email invitations could not be enabled. Check this link for the final time.' : null)
+      setEmailWarning(null)
       setShowGuestModal(false)
       if (result.responseRkey) {
         setResponseRkey(result.responseRkey)
@@ -334,7 +327,9 @@ function Poll({ did, rkey }) {
         } catch {}
       }
       setSubmitted(true)
-      setJustSubmitted(true)
+      setSaveNotice(result.emailUnavailable
+        ? { warning: true, text: 'Availability saved without email invitations. Check this link for the final time.' }
+        : { text: 'Availability saved.' })
       // Refresh responses
       const updated = await getPoll(did, rkey)
       setResponses(normalizeResponses(updated.responses))
@@ -360,6 +355,7 @@ function Poll({ did, rkey }) {
       setBeforeEdit(null)
       setEditing(false)
       setSubmitted(true)
+      setSaveNotice({ text: 'Changes saved.' })
       // Refresh responses
       const updated = await getPoll(did, rkey)
       setResponses(normalizeResponses(updated.responses))
@@ -373,6 +369,7 @@ function Poll({ did, rkey }) {
   // mySlots already contains the saved response. Keep that exact selection
   // for Cancel, including when two guests have the same display name.
   function handleStartEdit() {
+    setSaveNotice(null)
     setBeforeEdit(mySlots)
     setSubmitError(null)
     setEditing(true)
@@ -404,6 +401,7 @@ function Poll({ did, rkey }) {
     const result = await deleteResponse(did, rkey, responseRkey)
     setEmailWarning(result.contactCleanupPending ? 'Response deleted. Private email cleanup could not be confirmed.' : null)
     setResponseRkey(null)
+    setSaveNotice(null)
     setMySlots(new Set())
     setSubmitted(false)
     setParticipant(null)
@@ -677,6 +675,7 @@ function Poll({ did, rkey }) {
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
         <PollHeader
           shareUrl={shareUrl}
+          responseCount={responses.length}
           poll={poll}
           isCreator={isCreator}
           onEditClick={() => setShowEditPoll(true)}
@@ -684,6 +683,7 @@ function Poll({ did, rkey }) {
           onScheduleClick={() => {
             setHoverSlot(null)
             setSchedulingError(null)
+            setSaveNotice(null)
             setSchedulingMode(true)
           }}
           onUnscheduleClick={!isOpen ? handleUnschedule : undefined}
@@ -701,18 +701,6 @@ function Poll({ did, rkey }) {
           <p role="alert" className="rounded-lg bg-warning-muted border border-warning-border px-4 py-3 text-warning">
             {emailWarning}
           </p>
-        )}
-
-        {/* Transient post-submit confirmation for the responder */}
-        {justSubmitted && !emailWarning && (
-          <div className="rounded-lg bg-success-muted border border-success-border px-4 py-3 text-success flex items-center gap-2.5">
-            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" className="shrink-0">
-              <path d="M3 8.5L6.5 12L13 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-            <span className="text-base font-medium">
-              You're in{participant?.name ? `, ${participant.name}` : ''}. The organizer will pick a time soon.
-            </span>
-          </div>
         )}
 
         {/* Best-effort calendar-cleanup notice (replaces a raw alert) */}
@@ -995,6 +983,17 @@ function Poll({ did, rkey }) {
 
           {/* Sidebar */}
           <aside className="space-y-4">
+            <div className={saveNotice
+              ? `avails-save-bar fixed inset-x-0 bottom-0 z-50 flex items-center justify-between gap-2 border-t px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:flex-wrap lg:rounded-sm lg:border lg:px-3 ${saveNotice.warning
+                ? 'border-warning-border bg-warning-muted text-warning'
+                : 'border-success-border bg-success-muted text-success'}`
+              : 'sr-only'}>
+              <div role="status" aria-atomic="true" className="font-medium empty:sr-only">
+                {saveNotice && !saveNotice.warning && <span>{saveNotice.text}</span>}
+              </div>
+              {saveNotice?.warning && <span role="alert">{saveNotice.text}</span>}
+              {saveNotice && <Button variant="ghost" onClick={() => setSaveNotice(null)}>Dismiss</Button>}
+            </div>
             {/* Save card — desktop only (mobile gets sticky bar below) */}
             {showResponseControls && (editing || mySlots.size > 0) && (
               <div className="hidden lg:block rounded-sm bg-primary p-4 text-primary-foreground space-y-3">
