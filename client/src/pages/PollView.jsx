@@ -929,20 +929,16 @@ function Poll({ did, rkey }) {
                   </p>
                 )}
 
-                {/* Coaching — dissolves on first paint */}
-                {mySlots.size === 0 && (
-                  <p className="text-base text-foreground-secondary flex items-center gap-2">
-                    <span
-                      className="avails-mine-key inline-block w-5 h-5 rounded bg-card shrink-0"
-                    />
-                    <span>
-                      {editing ? 'Select a time, or cancel and choose Delete to withdraw your response.' : session?.did
-                        ? 'Tap or drag on the grid to mark times you\u2019re available'
-                        : 'Tap or drag to mark your availability, then save to share with the group'
-                      }
-                    </span>
-                  </p>
-                )}
+                {/* Keep the legend in place so painting never moves the grid. */}
+                <p className="text-base text-foreground-secondary flex items-center gap-2">
+                  <span className="avails-mine-key inline-block w-5 h-5 rounded bg-card shrink-0" />
+                  <span>
+                    {editing ? 'Tap or drag to change times. To withdraw your response, cancel and choose Delete.' : session?.did
+                      ? 'Tap or drag on the grid to mark times you\u2019re available'
+                      : 'Tap or drag to mark your availability, then save to share with the group'
+                    }
+                  </span>
+                </p>
 
                 {calendarConnected && (
                   <p className="text-sm text-primary">

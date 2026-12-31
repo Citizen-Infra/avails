@@ -100,3 +100,38 @@ test('sanitizer filters removed dates, out-of-range times, bad alignment, and ma
     '2026-09-23T16:30',
   ]);
 });
+
+test('dashboard counts current records across both homes once per page, or returns unknown', async () => {
+  process.env.AVAILS_SERVICE_IDENTIFIER = 'avails.zhgnv.com';
+  process.env.AVAILS_SERVICE_APP_PASSWORD = 'pw';
+  process.env.AVAILS_SERVICE_PDS = 'https://svc.pds';
+  const { countPollResponses } = await import('../src/lib/responseReads.js');
+  const did = 'did:plc:creator';
+  const a = 'at://' + did + '/chat.avails.scheduling.poll/a';
+  const b = a.slice(0, -1) + 'b';
+  const read = () => countPollResponses('https://creator.pds', did, [a, b]);
+  let calls = 0, deleted = false, failing = false;
+  globalThis.fetch = async url => {
+    if (url.includes('createSession')) return Response.json({ did: 'did:plc:svc' });
+    calls++;
+    if (url.includes('creator.pds')) return Response.json({ records: [
+      { uri: 'legacy', value: { pollUri: a } },
+      { uri: 'other', value: { pollUri: a.replace(did, 'did:plc:other') } },
+    ] });
+    if (!url.includes('cursor=')) return Response.json({ records: [], cursor: 'more' });
+    if (failing) return new Response(null, { status: 503 });
+    return Response.json({ records: deleted ? [] : [{ uri: 'new', value: { pollUri: a } }] });
+  };
+  assert.deepEqual([...await read()], [[a, 2], [b, 0]]);
+  assert.equal(calls, 3);
+  deleted = true;
+  assert.equal((await read()).get(a), 1);
+  failing = true;
+  assert.equal((await read()).size, 0);
+  globalThis.fetch = async () => Response.json({ records: [], cursor: 'more' });
+  assert.equal((await read()).size, 0);
+  calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error(); };
+  await countPollResponses('https://creator.pds', did, []);
+  assert.equal(calls, 0);
+});

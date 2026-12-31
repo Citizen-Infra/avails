@@ -15,8 +15,8 @@ export function isServiceConfigured() {
 let identity = null;   // { did, pds }
 let tokens = null;     // { accessJwt, refreshJwt }
 
-async function resolvePdsForDid(did) {
-  const res = await fetch(`https://plc.directory/${encodeURIComponent(did)}`);
+async function resolvePdsForDid(did, signal) {
+  const res = await fetch(`https://plc.directory/${encodeURIComponent(did)}`, { signal });
   if (!res.ok) throw new Error(`resolve PDS for ${did}: ${res.status}`);
   const doc = await res.json();
   const svc = doc.service?.find((s) => s.id === '#atproto_pds' || s.type === 'AtprotoPersonalDataServer');
@@ -30,23 +30,23 @@ export function loginHost() {
   return CONFIGURED_PDS() || 'https://bsky.social';
 }
 
-async function login() {
+async function login(signal) {
   if (!isServiceConfigured()) throw new Error('service identity not configured');
   const res = await fetch(`${loginHost()}/xrpc/com.atproto.server.createSession`, {
-    method: 'POST',
+    method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ identifier: IDENTIFIER(), password: APP_PASSWORD() }),
   });
   if (!res.ok) throw new Error(`service login failed: ${res.status} ${await res.text().catch(() => '')}`);
   const data = await res.json();
   tokens = { accessJwt: data.accessJwt, refreshJwt: data.refreshJwt };
-  identity = { did: data.did, pds: CONFIGURED_PDS() || (await resolvePdsForDid(data.did)) };
+  identity = { did: data.did, pds: CONFIGURED_PDS() || (await resolvePdsForDid(data.did, signal)) };
   return identity;
 }
 
-export async function getServiceIdentity() {
+export async function getServiceIdentity(signal) {
   if (identity) return identity;
-  return login();
+  return login(signal);
 }
 
 async function refresh() {

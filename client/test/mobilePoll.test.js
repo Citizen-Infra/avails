@@ -21,7 +21,7 @@ before(async () => {
 })
 after(() => browser?.close())
 
-async function openPoll(t, width = 360, start = path, { locale = 'en-GB', events = [], guest = false, timezoneId = 'UTC', fixture = {}, rejectOnce = false, emailUnavailable = false } = {}) {
+async function openPoll(t, width = 360, start = path, { locale = 'en-GB', events = [], guest = false, timezoneId = 'UTC', fixture = {}, myPolls = [], rejectOnce = false, emailUnavailable = false } = {}) {
   const page = await browser.newPage({
     viewport: { width, height: 850 }, hasTouch: width < 800, timezoneId, locale,
   })
@@ -49,7 +49,7 @@ async function openPoll(t, width = 360, start = path, { locale = 'en-GB', events
     if (key === '/api/auth/session') return reply(guest ? {} : session)
     if (key === '/api/availability/mine') return reply({ records: [] })
     if (key === '/api/communities') return reply([])
-    if (key === '/api/polls/my') return reply({ polls: [] })
+    if (key === '/api/polls/my') return reply({ polls: myPolls })
     if (key === '/api/polls' && req.method() === 'POST') {
       poll = req.postDataJSON()
       responses.length = 0
@@ -433,6 +433,23 @@ test('guest can correct rejected details without losing selections', async t => 
   assert.deepEqual(responses.at(-1).slots, ['2032-04-01T09:00'])
 })
 
+for (const width of [320, 390, 1280]) {
+  test('grid stays still across first selection and last removal at ' + width, async t => {
+    const { page } = await openPoll(t, width, path, { guest: width !== 1280 })
+    const slot = cell(page)
+    await slot.waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    await slot.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const before = await slot.boundingBox()
+    for (const pressed of ['true', 'false']) {
+      if (width < 1024) await slot.tap()
+      else await slot.click()
+      await page.locator(`[data-row="0"][data-col="0"][aria-pressed="${pressed}"]`).waitFor()
+      assert.deepEqual(await slot.boundingBox(), before)
+    }
+  })
+}
+
 for (const width of [390, 1280]) {
   test('first edit clears participant filter at ' + width, async t => {
     const { page } = await openPoll(t, width, path, { guest: true })
@@ -453,6 +470,11 @@ for (const width of [390, 1280]) {
       assert.ok(await button(page, 'Cancel').isVisible())
       if (!replace) assert.ok(await button(page, 'Save changes').isDisabled())
       await button(page, 'Cancel').click()
+      // The disappearing save bar can reveal a participant under the mouse.
+      // Leave their hover preview before checking the restored full grid.
+      await button(page, 'Edit').waitFor()
+      await page.mouse.move(1, 1)
+      await cell(page, 2).and(page.locator('[aria-label*="of 3 available"]')).waitFor()
       assert.match(await cell(page, 2).getAttribute('aria-label'), /your availability/)
       assert.doesNotMatch(await cell(page, 3).getAttribute('aria-label'), /your availability/)
     }
@@ -540,3 +562,25 @@ test('organizer sees when threshold email could not be enabled', async t => {
   await button(page, 'Copy link').waitFor()
   assert.match(await page.getByRole('alert').innerText({ timeout: 1500 }), /notification email/i)
 })
+
+for (const width of [320, 1280]) {
+  test('active cards show participation and notification progress at ' + width, async t => {
+    const myPolls = [
+      { responseCount: 0 }, { responseCount: 1 }, { responseCount: 8, notifyAfter: 10 },
+      { responseCount: 12, notifyAfter: 10 }, { responseCount: null },
+      { finalTime: '2032-04-01T09:00', responseCount: 3 },
+    ].map((fields, i) => ({ ...fields, title: 'Community planning ' + i, dates,
+      uri: 'at://test/p/' + i, did: session.did, rkey: String(i) }))
+    const { page } = await openPoll(t, width, '/', { myPolls })
+    await page.getByText('Community planning 0').waitFor()
+    const cards = page.locator('a').filter({ hasText: 'Community planning' })
+    const labels = ['No responses yet', '1 response', '8 responses', '12 responses', 'Count unavailable', 'Scheduled']
+    for (const [i, label] of labels.entries()) {
+      assert.ok((await cards.nth(i).innerText()).includes(label), label)
+    }
+    assert.match(await cards.nth(2).innerText(), /Notify at 10/)
+    assert.match(await cards.nth(3).innerText(), /Threshold reached/)
+    assert.doesNotMatch(await cards.last().innerText(), /responses/)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+  })
+}

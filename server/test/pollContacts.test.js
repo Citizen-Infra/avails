@@ -56,6 +56,9 @@ globalThis.fetch = async url => {
   const u = new URL(url);
   if (u.hostname === 'plc.directory') return Response.json({ service: [{ id: '#atproto_pds', serviceEndpoint: 'https://creator.test' }] });
   if (u.pathname.endsWith('getRecord')) return Response.json({ value: poll, uri: pollUri, cid: 'before' });
+  if (u.pathname.endsWith('listRecords') && u.searchParams.get('collection') === 'chat.avails.scheduling.poll') {
+    return Response.json({ records: [{ uri: pollUri, value: { ...poll, responseCount: 99, notifyEmail: owner } }] });
+  }
   if (u.pathname.endsWith('listRecords')) return Response.json({ records: u.hostname === 'service.test' ? [...responses.values()] : [] });
   throw new Error('Unexpected network request');
 };
@@ -226,4 +229,21 @@ test('a missing key cannot silently accept an old organizer or guest contact', a
   const result = await store.recipients(did, 'offline', [{ home: 'creator', uri: 'at://test/response/one' }]);
   assert.deepEqual(result, { emails: [], emailUnavailable: true });
   assert.equal(await store.claimOrganizer(did, 'offline', owner), false);
+});
+
+test('My polls returns only aggregate participation as responses change', async t => {
+  const request = await fixture(t);
+  await request('POST', '/api/polls', input);
+  async function check(expected) {
+    const { polls: [card] } = await request('GET', '/api/polls/my');
+    assert.equal(card.responseCount, expected);
+    assert.equal(card.notifyAfter, 1);
+    assert.doesNotMatch(JSON.stringify(card), /@example|Guest|slots/);
+  }
+  await check(0);
+  await request('POST', base + '/responses', posted);
+  await check(1);
+  await request('DELETE', base + '/responses/r1');
+  await check(0);
+  await request('DELETE', base);
 });
