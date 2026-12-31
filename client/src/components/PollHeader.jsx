@@ -172,15 +172,12 @@ export default function PollHeader({ shareUrl, poll, isCreator, responseCount, o
               Saved
             </span>
             {isOpen && !schedulingMode && responseRkey && (
-              <>
-                <span className="text-input select-none" aria-hidden="true">·</span>
-                <button onClick={onEditResponse} className="text-sm text-foreground-secondary hover:text-foreground transition-colors">
-                  Edit
-                </button>
-                <button onClick={onDeleteResponse} className="text-sm text-foreground-secondary hover:text-destructive transition-colors">
+              <div className="flex items-center gap-4">
+                <Button variant="outline" onClick={onEditResponse}>Edit</Button>
+                <Button variant="ghost" onClick={onDeleteResponse} className="text-foreground-secondary hover:text-destructive">
                   Delete
-                </button>
-              </>
+                </Button>
+              </div>
             )}
           </>
         )}
