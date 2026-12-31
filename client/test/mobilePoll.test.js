@@ -470,6 +470,11 @@ for (const width of [390, 1280]) {
       assert.ok(await button(page, 'Cancel').isVisible())
       if (!replace) assert.ok(await button(page, 'Save changes').isDisabled())
       await button(page, 'Cancel').click()
+      // The disappearing save bar can reveal a participant under the mouse.
+      // Leave their hover preview before checking the restored full grid.
+      await button(page, 'Edit').waitFor()
+      await page.mouse.move(1, 1)
+      await cell(page, 2).and(page.locator('[aria-label*="of 3 available"]')).waitFor()
       assert.match(await cell(page, 2).getAttribute('aria-label'), /your availability/)
       assert.doesNotMatch(await cell(page, 3).getAttribute('aria-label'), /your availability/)
     }
