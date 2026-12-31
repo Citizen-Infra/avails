@@ -6,7 +6,8 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import assistantRoutes from './routes/assistants.js';
-import authRoutes, { getClient, oauthSessionStore } from './routes/auth.js';
+import authRoutes, { getClient, oauthClientReady, oauthSessionStore } from './routes/auth.js';
+import { readinessHandler } from './routes/readiness.js';
 import pollRoutes from './routes/polls.js';
 import responseRoutes from './routes/responses.js';
 import availabilityRoutes from './routes/availability.js';
@@ -15,7 +16,7 @@ import communityRoutes from './routes/communities.js';
 import openmeetRoutes from './routes/openmeet.js';
 import { corsOriginCheck } from './lib/corsOrigins.js';
 import { legacyHostRedirect } from './middleware/legacyHostRedirect.js';
-import { startPersistence, markDirty, saveNow } from './lib/persistence.js';
+import { startPersistence, markDirty, saveNow, sessionStorageReady } from './lib/persistence.js';
 import { backfillCommunityFeedPublished, restorePollSlugs } from './lib/pollIndex.js';
 import { cleanupExpiredSessions, sessions } from './lib/sessionStore.js';
 import { spaFallback } from './middleware/spaFallback.js';
@@ -178,7 +179,12 @@ app.post('/api/admin/clear-sessions', async (req, res) => {
   res.json({ cleared: { app: appCount, oauth: oauthCount } });
 });
 
-// Health check
+app.get('/api/admin/readiness', readinessHandler({
+  oauthReady: oauthClientReady,
+  sessionReady: sessionStorageReady,
+}));
+
+// Railway liveness must remain independent of external services.
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok' });
 });

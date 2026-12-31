@@ -26,7 +26,7 @@ async function resolvePdsForDid(did) {
 // The host we call createSession against IS the account's PDS. Prefer an explicit
 // AVAILS_SERVICE_PDS; else default to bsky.social for login, then trust the DID's
 // resolved PDS for reads/writes.
-function loginHost() {
+export function loginHost() {
   return CONFIGURED_PDS() || 'https://bsky.social';
 }
 

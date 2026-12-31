@@ -210,6 +210,8 @@ TypeScript types are generated with `npx @atproto/lex build`.
 
 | Method | Route | Auth | Description |
 |--------|-------|------|-------------|
+| GET | `/api/health` | — | Railway process liveness |
+| GET | `/api/admin/readiness` | Admin bearer | OAuth initialization, session storage and PDS reachability |
 | GET | `/api/auth/login?handle=` | — | ATProto OAuth flow |
 | GET | `/api/auth/callback` | — | OAuth callback |
 | GET | `/api/auth/session` | cookie | Current user |
@@ -228,6 +230,21 @@ TypeScript types are generated with `npx @atproto/lex build`.
 | DELETE | `/api/availability/:rkey` | ATProto | Delete your standing-availability record |
 
 Private-community gating protects poll *discovery* through Avails' REST and MCP lists, not a poll's direct link or its world-readable ATProto PDS record. The My Community dashboard supplies its Community Admin member token when requesting a private feed; Avails verifies it against Community Admin's public signing keys.
+
+### Operator diagnostics
+
+Keep Railway pointed at `/api/health` so an upstream outage cannot fail the deployment check.
+For a manual check, send `Authorization: Bearer <AVAILS_ADMIN_SECRET>` to
+`GET /api/admin/readiness`. Missing, unset or invalid credentials return 403.
+Keep this credential out of URLs, browser code and external monitors. It also authorizes clearing all sessions.
+
+A ready response is HTTP 200 with `{"status":"ready","checks":{"oauth":true,"sessions":true,"pds":true}}`.
+Any failed check returns HTTP 503 with `status` set to `degraded` and the affected flags set to false.
+Checks run in parallel with a three-second deadline and share work across concurrent requests.
+
+- `oauth` reports whether the server constructed its OAuth client. It never signs in or restores a session.
+- `sessions` checks both registered maps, the last snapshot load or save, and a temporary write/read/delete in the storage directory. A snapshot failure clears after a successful save.
+- `pds` requests the public `com.atproto.server.describeServer` endpoint at the HTTPS service login host (`AVAILS_SERVICE_PDS` or `https://bsky.social`). It checks reachability of that host only. User PDSs, credentials and record writes remain untested.
 
 ### MCP endpoint
 
