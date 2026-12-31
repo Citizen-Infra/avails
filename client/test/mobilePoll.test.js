@@ -71,6 +71,30 @@ const cell = (page, row = 0, col = 0) => page.locator(`[data-row="${row}"][data-
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const pressed = page => page.locator('[data-row][aria-pressed=true]').count()
 
+// Painting inserts a selection summary above the pager. Switching modes
+// also moves the calendar disclosure. Settle the viewport before tapping.
+async function tapAndWait(control, expected) {
+  const input = await control.evaluateHandle(async element => {
+    await document.fonts.ready
+    element.scrollIntoView({ block: 'center', behavior: 'instant' })
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const events = []
+    for (const type of ['pointerdown', 'pointerup', 'click']) {
+      element.addEventListener(type, event => events.push(event.type), { once: true, capture: true })
+    }
+    return events
+  })
+  try {
+    await control.tap()
+    await expected.waitFor()
+  } catch (error) {
+    error.message += `\n${control} received [${await input.jsonValue()}]`
+    throw error
+  } finally {
+    await input.dispose()
+  }
+}
+
 async function touchDrag(page, start, end, finish = 'touchEnd') {
   const touch = await page.context().newCDPSession(page)
   async function drag(type, target) {
@@ -253,11 +277,9 @@ test('weekly touch paints visible days, cancels cleanly and retains earlier page
   assert.equal(await page.locator('.avail-cell--pending-add').count(), 0)
   await touchDrag(page, cell(page), cell(page, 1, 1))
   assert.equal(await pressed(page), 4)
-  await button(page, 'Show next days').tap()
-  await page.getByText(/· 2 of \d+$/).waitFor()
+  await tapAndWait(button(page, 'Show next days'), page.getByText(/· 2 of \d+$/))
   assert.equal(await pressed(page), 0)
-  await button(page, 'Show previous days').tap()
-  await page.getByText(/· 1 of \d+$/).waitFor()
+  await tapAndWait(button(page, 'Show previous days'), page.getByText(/· 1 of \d+$/))
   assert.equal(await pressed(page), 4)
 })
 
@@ -357,9 +379,9 @@ test('overlapping calendar titles survive mode changes without interfering with 
     const [a, b] = await Promise.all([tags.first().boundingBox(), tags.last().boundingBox()])
     assert.ok(a.x + a.width <= b.x)
     const conflicts = page.locator('details').filter({ hasText: 'Calendar conflicts (4)' })
-    await conflicts.locator('summary').click()
-    await conflicts.locator('ul').waitFor()
+    await tapAndWait(conflicts.locator('summary'), conflicts.locator('ul'))
     assert.match(await conflicts.innerText(), /09:10.*Design/)
+    await cell(page, 1).evaluate(el => el.scrollIntoView({ block: 'center' }))
     await touchDrag(page, cell(page), cell(page, 1))
     assert.equal(await pressed(page), 2)
   }
