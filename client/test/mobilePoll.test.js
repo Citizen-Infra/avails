@@ -1,4 +1,5 @@
 import { after, before, test } from 'node:test'
+import { setTimeout as hold } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { build } from 'vite'
 import { chromium } from 'playwright-core'
@@ -103,9 +104,16 @@ async function touchDrag(page, start, end, finish = 'touchEnd') {
       type, touchPoints: box ? [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] : [],
     })
   }
-  await drag('touchStart', start)
-  await drag('touchMove', end)
-  await drag(finish)
+  try {
+    await drag('touchStart', start)
+    await drag('touchMove', end)
+    // Lift a stationary finger. An immediate release produces GestureFlingStart
+    // in Chrome, so the next tap can cancel the fling instead of clicking.
+    if (finish === 'touchEnd') await hold(150)
+    await drag(finish)
+  } finally {
+    await touch.detach()
+  }
 }
 
 test('create a poll, paint availability, save and reload the results', async t => {
@@ -367,7 +375,7 @@ test('overlapping calendar titles survive mode changes without interfering with 
   await button(page, 'Connect Google Calendar to add event').tap()
   await page.locator('select').waitFor()
   for (const scheduling of [true, false]) {
-    if (!scheduling) await button(page, 'Cancel').tap()
+    if (!scheduling) await tapAndWait(button(page, 'Cancel'), button(page, 'Schedule meeting'))
     assert.match(await cell(page).getAttribute('aria-label'), /Sync.*Design/)
     assert.match(await cell(page, 1).getAttribute('aria-label'), /Sync.*Review.*Budget/)
     assert.doesNotMatch(await cell(page, 1).getAttribute('aria-label'), /Design/)
