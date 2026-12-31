@@ -10,7 +10,7 @@ import {
 import { MoreHorizontal } from 'lucide-react'
 import { descriptionLinks } from '@/lib/descriptionLinks'
 
-export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onDeleteClick, onScheduleClick, onUnscheduleClick, schedulingMode, submitted, responseRkey, onEditResponse, onDeleteResponse, showCalendarConnect, onConnectGoogleCalendar, connectingCalendar }) {
+export default function PollHeader({ shareUrl, poll, isCreator, responseCount, onEditClick, onDeleteClick, onScheduleClick, onUnscheduleClick, schedulingMode, submitted, responseRkey, onEditResponse, onDeleteResponse, showCalendarConnect, onConnectGoogleCalendar, connectingCalendar }) {
   const [copied, setCopied] = useState(false)
 
   const location = useLocation()
@@ -30,45 +30,75 @@ export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onD
     wasScheduling.current = schedulingMode
   }, [schedulingMode])
 
-  function copyLink() {
-    navigator.clipboard.writeText(shareUrl).then(() => {
+  const [manualCopy, setManualCopy] = useState(false)
+  const linkField = useRef(null)
+  const copyTimer = useRef(null)
+  useEffect(() => () => clearTimeout(copyTimer.current), [])
+
+  async function copyLink() {
+    clearTimeout(copyTimer.current)
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      setManualCopy(false)
       setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    })
+      copyTimer.current = setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setCopied(false)
+      setManualCopy(true)
+      linkField.current?.focus()
+      linkField.current?.select()
+    }
   }
 
   const isOpen = !poll.finalTime
+  const shareFirst = isCreator && isOpen && !schedulingMode && responseCount === 0
+  const viewerZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const copyButton = (
-    <Button variant="outline" onClick={copyLink} className="border-input text-foreground-secondary hover:bg-muted">
+    <Button
+      variant={shareFirst ? 'default' : isCreator ? 'outline' : 'ghost'}
+      onClick={copyLink}
+      aria-live="polite"
+      className={shareFirst ? 'bg-primary text-primary-foreground hover:bg-primary-hover' : 'text-foreground-secondary hover:bg-muted'}
+    >
       {copied ? 'Copied!' : 'Copy link'}
     </Button>
   )
+  const fallback = manualCopy && (
+    <div className="w-full min-w-0 space-y-1">
+      <p id="copy-help" role="status" className="text-sm">Couldn’t copy automatically. Select and copy the link below.</p>
+      <input
+        ref={linkField} readOnly autoFocus value={shareUrl} aria-label="Poll link" aria-describedby="copy-help"
+        onFocus={event => event.target.select()}
+        onClick={event => event.target.select()}
+        className="w-full rounded-sm border border-input bg-card px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-ring"
+      />
+    </div>
+  )
 
   return (
-    <div className="space-y-4">
-      {/* Title + badges */}
-      <div className="flex flex-wrap items-start gap-3">
-        <h1 ref={heading} tabIndex={-1} aria-describedby={created ? 'poll-created' : undefined} className="font-bold tracking-tight text-foreground flex-1 min-w-[min(100%,18rem)]">
+    <div className="space-y-2 sm:space-y-4">
+      <div className="flex items-start gap-2">
+        <h1 ref={heading} tabIndex={-1} aria-describedby={created ? 'poll-created' : undefined} className="font-bold tracking-tight text-foreground flex-1 min-w-0">
           {poll.title}
         </h1>
-        <div className="flex items-center gap-2 shrink-0 mt-1.5">
-          {poll.community && (
-            <span className="text-sm px-3 py-1.5 rounded-sm border border-border font-medium text-foreground-secondary">{poll.community}</span>
-          )}
-          <span className={`text-sm px-3 py-1.5 rounded-full font-medium ${
-            isOpen
-              ? 'bg-accent text-primary'
-              : 'bg-muted text-muted-foreground'
-          }`}>
-            {isOpen ? 'Open' : 'Scheduled'}
-          </span>
-        </div>
+        {!isCreator && copyButton}
+      </div>
+      {!isCreator && fallback}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+        <span className={`px-2.5 py-1 rounded-full font-medium ${isOpen ? 'bg-accent text-primary' : 'bg-muted text-muted-foreground'}`}>
+          {isOpen ? 'Open' : 'Scheduled'}
+        </span>
+        {poll.timezone && (
+          <span className="break-all">{viewerZone === poll.timezone ? viewerZone : `Showing times in ${viewerZone}`}</span>
+        )}
+        {poll.community && <span className="min-w-0 break-words text-foreground-secondary">{poll.community}</span>}
       </div>
 
       {created && (
         <div className="flex items-center gap-3 flex-wrap">
           <p id="poll-created" className="text-base text-success">Poll created. Share it with your group.</p>
           {copyButton}
+          {fallback}
           {location.state.emailUnavailable && (
             <p role="alert" className="text-warning">Notification email could not be enabled. Check this poll for new responses.</p>
           )}
@@ -84,23 +114,20 @@ export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onD
         </p>
       )}
 
-      {/* Metadata row — informational only */}
-      {poll.timezone && (
-        <p className="text-sm text-muted-foreground">
-          {Intl.DateTimeFormat().resolvedOptions().timeZone === poll.timezone
-            ? poll.timezone
-            : `Showing times in ${Intl.DateTimeFormat().resolvedOptions().timeZone}`}
-        </p>
-      )}
-
-      {/* Actions row */}
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex items-center gap-2 flex-wrap empty:hidden">
+        {shareFirst && !created && copyButton}
         {isCreator && isOpen && onScheduleClick && !schedulingMode && (
-          <Button ref={scheduleButton} onClick={onScheduleClick} className="bg-primary text-primary-foreground hover:bg-primary-hover">
+          <Button
+            ref={scheduleButton}
+            onClick={onScheduleClick}
+            variant={shareFirst ? 'outline' : 'default'}
+            className={shareFirst ? 'border-input text-foreground-secondary hover:bg-muted' : 'bg-primary text-primary-foreground hover:bg-primary-hover'}
+          >
             Schedule meeting
           </Button>
         )}
-        {!created && copyButton}
+        {isCreator && !created && !shareFirst && copyButton}
+        {isCreator && !created && fallback}
         {showCalendarConnect && (
           <Button
             variant="outline"
@@ -137,7 +164,7 @@ export default function PollHeader({ shareUrl, poll, isCreator, onEditClick, onD
         {/* Response status — inline after poll actions */}
         {submitted && (
           <>
-            <span className="text-input select-none" aria-hidden="true">·</span>
+            {(isCreator || showCalendarConnect) && <span className="text-input select-none" aria-hidden="true">·</span>}
             <span className="text-sm text-primary font-medium flex items-center gap-1">
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className="shrink-0">
                 <path d="M3 8.5L6.5 12L13 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>

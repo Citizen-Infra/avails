@@ -21,6 +21,14 @@ const TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 export default function PollCreator() {
   const navigate = useNavigate()
 
+  const [twoMonths, setTwoMonths] = useState(() => window.matchMedia('(min-width: 48rem)').matches)
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 48rem)')
+    const sync = () => setTwoMonths(media.matches)
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
+
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [selectedDates, setSelectedDates] = useState([])
@@ -135,7 +143,7 @@ export default function PollCreator() {
               selected={selectedDates}
               onSelect={setSelectedDates}
               disabled={{ before: new Date() }}
-              numberOfMonths={2}
+              numberOfMonths={twoMonths ? 2 : 1}
               className="rounded-sm border border-input bg-card p-4 w-full [&_table]:w-full [&_td]:p-0 [&_th]:p-0 [&_.rdp-months]:flex [&_.rdp-months]:gap-6 [&_.rdp-month]:flex-1 [&_td_button]:h-10 [&_td_button]:w-full [&_td_button]:text-base"
             />
           </div>

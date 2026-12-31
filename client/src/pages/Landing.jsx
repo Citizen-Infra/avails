@@ -189,10 +189,9 @@ export default function Landing() {
               </h1>
 
               <p className="text-lg sm:text-xl text-foreground-secondary leading-relaxed max-w-lg">
-                Avails is a free, open scheduling poll for groups. Share a link,
-                everyone marks when they're free, and you pick the time that
-                works for the most people. No accounts to chase, and your data
-                stays yours.
+                Sign in with Bluesky to create a free scheduling poll. Share the link
+                and pick the time that works for the most people.
+                Anyone with the link can respond without an account.
               </p>
 
               <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -216,7 +215,7 @@ export default function Landing() {
                     <circle cx="8" cy="8" r="6"/>
                     <path d="M5 8.5l2 2 4-4"/>
                   </svg>
-                  Respond without logging in
+                  Guests can use a nickname
                 </div>
                 <div className="flex items-center gap-2.5">
                   <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-primary shrink-0">
